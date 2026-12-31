@@ -134,6 +134,55 @@ async def _send_ephemeral_error(interaction: discord.Interaction, message: str) 
         pass
 
 
+def build_collapsible_item(
+    label: str,
+    components: list[dict[str, Any]],
+    *,
+    description: str | None = None,
+    expanded: bool = False,
+) -> dict[str, Any]:
+    """Discord Components V2 Collapsible(type=24) 하위 항목 생성"""
+    item: dict[str, Any] = {
+        "label": label[:100],
+        "expanded": expanded,
+        "components": components,
+    }
+    if description:
+        item["description"] = description[:100]
+    return item
+
+
+def build_collapsible_component(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Discord Components V2 네이티브 접기 컴포넌트(type=24) 페이로드 생성"""
+    return {
+        "type": 24,
+        "items": items[:10],
+    }
+
+
+def inject_collapsible_into_v2_payload(
+    payload: list[dict[str, Any]],
+    collapsible: dict[str, Any],
+    placement: str = "inside_container",
+) -> list[dict[str, Any]]:
+    result = [dict(comp) for comp in payload]
+    if placement == "inside_container":
+        for comp in result:
+            if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                children = list(comp["components"])
+                insert_idx = len(children)
+                for idx, child in enumerate(children):
+                    if child.get("type") == 1:  # ActionRow 바로 위에 접기(Collapsible) 배치
+                        insert_idx = idx
+                        break
+                children.insert(insert_idx, collapsible)
+                children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                comp["components"] = children
+                return result
+    result.append(collapsible)
+    return result
+
+
 def build_card_commentary(card: dict[str, Any], is_reversed: bool) -> str:
     orientation = card["reversed"] if is_reversed else card["upright"]
     keywords_inline = ", ".join(orientation["keywords"])
@@ -435,8 +484,263 @@ if HAS_COMPONENTS_V2:
         async def callback(self, interaction: discord.Interaction) -> None:
             await self._handler(interaction)
 
+    class SingleCardCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /오늘의카드 뷰"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            card: dict[str, Any],
+            is_reversed: bool,
+            mode_label: str,
+            cards_payload: list[dict[str, Any]],
+            image_filename: str | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.card = card
+            self.is_reversed = is_reversed
+            self.mode_label = mode_label
+            self.cards_payload = cards_payload
+            self.image_filename = image_filename
+            self.collapsible_placement = collapsible_placement
+
+            orientation = card["reversed"] if is_reversed else card["upright"]
+            direction_label = "역방향" if is_reversed else "정방향"
+            keywords = " · ".join(orientation["keywords"])
+
+            collapsible_items: list[dict[str, Any]] = []
+            if image_filename:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label=f"카드 이미지 · {card['nameKr']} ({direction_label})",
+                        description="눌러서 나온 타로 카드의 활판 이미지를 펼쳐 봅니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 12,
+                                "items": [
+                                    {
+                                        "media": {"url": f"attachment://{image_filename}"},
+                                        "description": f"{card['nameKr']} ({direction_label})",
+                                    }
+                                ],
+                            }
+                        ],
+                    )
+                )
+
+            collapsible_items.append(
+                build_collapsible_item(
+                    label=f"카드 해설 · {card['nameKr']} ({direction_label})",
+                    description="오늘의 문장과 키워드가 전하는 조용한 해설을 펼쳐 봅니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_card_commentary(card, is_reversed),
+                        }
+                    ],
+                )
+            )
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            save_btn = ActionButton(
+                label="책갈피에 끼워 두기",
+                style=discord.ButtonStyle.secondary,
+                handler=self._on_save,
+            )
+            row = discord.ui.ActionRow()
+            row.add_item(save_btn)
+
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
+                    f"-# {card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
+                    f"> {orientation['quote']}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(f"**오늘의 질문 하나**\n{orientation['question']}"),
+                row,
+                discord.ui.TextDisplay(f"-# 여백 · {mode_label} · {get_kst_date_key()}"),
+                accent_colour=COLOR_REVERSED if is_reversed else COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement=self.collapsible_placement,
+            )
+
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            item: discord.ui.Item[Any],
+        ) -> None:
+            print(f"[여백] SingleCardCollapsibleV2View 오류 ({type(error).__name__}): {error}")
+            traceback.print_exc()
+            await _send_ephemeral_error(
+                interaction,
+                f"책갈피를 여는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
+            )
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="daily",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
+
+    class ThreeCardsCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /세장뽑기 뷰"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            drawn: list[tuple[str, dict[str, Any], bool]],
+            cards_payload: list[dict[str, Any]],
+            image_filenames: list[str] | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.drawn = drawn
+            self.cards_payload = cards_payload
+            self.image_filenames = image_filenames or []
+            self.collapsible_placement = collapsible_placement
+
+            collapsible_items: list[dict[str, Any]] = []
+            if self.image_filenames:
+                for (position, card, is_reversed), fname in zip(drawn, self.image_filenames):
+                    direction_label = "역방향" if is_reversed else "정방향"
+                    collapsible_items.append(
+                        build_collapsible_item(
+                            label=f"[{position}] {card['nameKr']} ({direction_label}) 카드 이미지",
+                            description=f"눌러서 {position} 자리에 놓인 타로 카드 이미지를 펼쳐 봅니다.",
+                            expanded=False,
+                            components=[
+                                {
+                                    "type": 12,
+                                    "items": [
+                                        {
+                                            "media": {"url": f"attachment://{fname}"},
+                                            "description": f"[{position}] {card['nameKr']} ({direction_label})",
+                                        }
+                                    ],
+                                }
+                            ],
+                        )
+                    )
+
+            collapsible_items.append(
+                build_collapsible_item(
+                    label="세 장 흐름 해설 펼쳐 보기",
+                    description="지난날·오늘·내일의 흐름과 각 카드 해설을 함께 읽어 봅니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_three_spread_commentary(drawn),
+                        }
+                    ],
+                )
+            )
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    "### 세 장 뽑기 — 지난날과 오늘, 그리고 내일\n"
+                    "-# 시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다."
+                ),
+            ]
+            for position, card, is_reversed in drawn:
+                orientation = card["reversed"] if is_reversed else card["upright"]
+                direction_label = "역방향" if is_reversed else "정방향"
+                kw = " · ".join(orientation["keywords"])
+                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+                items.append(
+                    discord.ui.TextDisplay(
+                        f"**[{position}] {card['nameKr']} · {direction_label}**\n"
+                        f"-# {kw}\n"
+                        f"> {orientation['quote']}\n"
+                        f"질문: {orientation['question']}"
+                    )
+                )
+
+            save_btn = ActionButton(
+                label="세 장 책갈피 남기기",
+                style=discord.ButtonStyle.secondary,
+                handler=self._on_save,
+            )
+            row = discord.ui.ActionRow()
+            row.add_item(save_btn)
+
+            items.extend(
+                [
+                    row,
+                    discord.ui.TextDisplay(
+                        f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
+                    ),
+                ]
+            )
+            container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement=self.collapsible_placement,
+            )
+
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            item: discord.ui.Item[Any],
+        ) -> None:
+            print(f"[여백] ThreeCardsCollapsibleV2View 오류 ({type(error).__name__}): {error}")
+            traceback.print_exc()
+            await _send_ephemeral_error(
+                interaction,
+                f"책갈피를 여는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
+            )
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="three",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
+
     class SingleCardV2View(discord.ui.LayoutView):
-        """Discord Components V2 기반 /오늘의카드 뷰 (하단 해설 + 카드 이미지 접기/펼치기)"""
+        """Collapsible 미지원 클라이언트/API 폴백용 버튼 접기 V2 뷰"""
 
         def __init__(
             self,
@@ -983,6 +1287,32 @@ async def on_app_command_error(
     )
 
 
+async def _send_collapsible_v2_message(
+    interaction: discord.Interaction,
+    make_collapsible_view: Any,
+    raw_files: list[tuple[str, bytes]],
+    make_button_fallback_view: Any,
+) -> None:
+    def _fresh_files() -> list[discord.File]:
+        return [discord.File(io.BytesIO(raw), filename=fname) for fname, raw in raw_files]
+
+    for placement in ("inside_container", "top_level"):
+        view = make_collapsible_view(placement)
+        try:
+            files = _fresh_files()
+            if files:
+                await interaction.followup.send(view=view, files=files)
+            else:
+                await interaction.followup.send(view=view)
+            return
+        except discord.HTTPException as exc:
+            print(f"[여백] Components V2 Collapsible(type=24, {placement}) 전송 실패: {exc}")
+
+    # Discord 서버/계정에서 type=24 프리뷰 컴포넌트를 거부할 경우 버튼형 V2 뷰로 자동 폴백
+    fallback_view = make_button_fallback_view()
+    await interaction.followup.send(view=fallback_view)
+
+
 @bot.tree.command(name="오늘의카드", description="하루 한 장, 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
 @app_commands.describe(방식="오늘의 고정 카드를 볼지, 새로운 한 장을 뽑을지 고릅니다.")
 @app_commands.choices(
@@ -1017,15 +1347,41 @@ async def slash_daily_card(
         }
     ]
     if HAS_COMPONENTS_V2:
-        v2_view = SingleCardV2View(
-            storage=bot.storage,
-            author_id=interaction.user.id,
-            card=card,
-            is_reversed=is_reversed,
-            mode_label=mode_label,
-            cards_payload=cards_payload,
+        await interaction.response.defer()
+        image_filename: str | None = None
+        raw_files: list[tuple[str, bytes]] = []
+        if HAS_PIL:
+            image_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
+            png_bytes = await asyncio.to_thread(
+                render_card_png_bytes,
+                card,
+                is_reversed,
+                "오늘의 문장",
+            )
+            raw_files.append((image_filename, png_bytes))
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: SingleCardCollapsibleV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                card=card,
+                is_reversed=is_reversed,
+                mode_label=mode_label,
+                cards_payload=cards_payload,
+                image_filename=image_filename,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: SingleCardV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                card=card,
+                is_reversed=is_reversed,
+                mode_label=mode_label,
+                cards_payload=cards_payload,
+            ),
         )
-        await interaction.response.send_message(view=v2_view)
     else:
         embed = build_single_card_embed(card, is_reversed, mode_label, expanded=False)
         fallback_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
@@ -1064,13 +1420,38 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
             }
         )
     if HAS_COMPONENTS_V2:
-        v2_view = ThreeCardsV2View(
-            storage=bot.storage,
-            author_id=interaction.user.id,
-            drawn=drawn,
-            cards_payload=cards_payload,
+        await interaction.response.defer()
+        image_filenames: list[str] = []
+        raw_files: list[tuple[str, bytes]] = []
+        if HAS_PIL:
+            def _render_all() -> list[tuple[str, bytes]]:
+                out: list[tuple[str, bytes]] = []
+                for idx, (pos, c, rev) in enumerate(drawn):
+                    fname = f"{idx + 1}_{c['code']}_{'rev' if rev else 'up'}.png"
+                    out.append((fname, render_card_png_bytes(c, rev, position_label=pos)))
+                return out
+
+            raw_files = await asyncio.to_thread(_render_all)
+            image_filenames = [fname for fname, _ in raw_files]
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: ThreeCardsCollapsibleV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                drawn=drawn,
+                cards_payload=cards_payload,
+                image_filenames=image_filenames,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: ThreeCardsV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                drawn=drawn,
+                cards_payload=cards_payload,
+            ),
         )
-        await interaction.response.send_message(view=v2_view)
     else:
         embed = build_three_cards_embed(drawn, expanded=False)
         fallback_view = SaveBookmarkView(
