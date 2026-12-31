@@ -2,7 +2,7 @@
 여백 (Yeobaek) — 문학 타로 디스코드 봇
 오늘의 문장 사이에 조용히 끼워 두는 타로 카드, 여백입니다.
 
-- 슬래시 명령어: /오늘의카드, /세장뽑기, /출석, /랭크, /순위, /책갈피, /도움말
+- 슬래시 명령어: /오늘의카드, /세장뽑기, /타로사전, /출석, /내서재, /랭크, /순위, /책갈피, /도움말
 - 봇주 전용 명령어: !버전, !여백 (GitHub 수동 동기화 & 안전 재시작)
 - 기존 .env 파일의 DISCORD_TOKEN 을 그대로 읽어 동작합니다.
 """
@@ -31,6 +31,7 @@ from card_renderer import (
     HAS_PIL,
     render_attendance_stamp_png_bytes,
     render_card_png_bytes,
+    render_my_library_card_png_bytes,
     render_rank_card_png_bytes,
 )
 from git_manager import get_version_report, perform_manual_update
@@ -158,6 +159,67 @@ ATTENDANCE_MILESTONES: dict[int, str] = {
 }
 
 
+SOLAR_TERMS_24: list[tuple[int, int, str, str, str, str]] = [
+    (1, 5, "소한", "小寒", "winter", "가장 시린 바람 사이로도 서재의 온기는 조용히 남습니다."),
+    (1, 20, "대한", "大寒", "winter", "깊은 겨울 끝자락, 차분히 숨을 고르며 다음 장을 기다립니다."),
+    (2, 4, "입춘", "立春", "spring", "아직 찬 공기 너머로 새 계절의 첫 문장이 조심스레 열립니다."),
+    (2, 19, "우수", "雨水", "spring", "얼어 있던 마음의 틈이 봄비처럼 서서히 풀려 가는 때입니다."),
+    (3, 5, "경칩", "驚蟄", "spring", "잠들어 있던 작은 다짐들이 기지개를 켜며 깨어나는 절기입니다."),
+    (3, 20, "춘분", "春分", "spring", "낮과 밤이 고르게 마주 앉듯, 마음의 무게도 잠시 균형을 찾습니다."),
+    (4, 4, "청명", "淸明", "spring", "하늘이 맑게 트이는 날, 복잡한 생각도 한 줄로 단정해집니다."),
+    (4, 20, "곡우", "穀雨", "spring", "조용히 내리는 비가 씨앗을 적시듯, 오늘의 기록이 천천히 자랍니다."),
+    (5, 5, "입하", "立夏", "summer", "초록이 짙어지는 문턱에서, 마음의 페이지도 한결 선명해집니다."),
+    (5, 21, "소만", "小滿", "summer", "햇살이 차오르는 계절, 크지 않은 기쁨들이 촘촘히 채워집니다."),
+    (6, 5, "망종", "芒種", "summer", "지금 심어 두는 다정한 습관 하나가 머지않은 계절의 볕이 됩니다."),
+    (6, 21, "하지", "夏至", "summer", "해가 가장 오래 머무는 날, 서두르지 않고 하루의 빛을 건넵니다."),
+    (7, 7, "소서", "小暑", "summer", "더위가 스며드는 오후, 서재의 그늘 아래서 잠시 숨을 식혀 보세요."),
+    (7, 22, "대서", "大暑", "summer", "뜨거운 한여름 한가운데일수록 차분한 여백 한 뼘이 귀해집니다."),
+    (8, 7, "입추", "立秋", "autumn", "아직 남은 더위 끝자락에 선선한 저녁 바람 한 줄기가 섞입니다."),
+    (8, 23, "처서", "處暑", "autumn", "여름의 소란이 물러나고, 책장을 넘기기 좋은 고요가 돌아옵니다."),
+    (9, 7, "백로", "白露", "autumn", "아침 풀잎에 맑은 이슬이 맺히듯, 생각도 또렷한 문장으로 고입니다."),
+    (9, 22, "추분", "秋分", "autumn", "빛과 어둠이 나란히 서는 날, 지나온 계절을 담담히 돌아봅니다."),
+    (10, 8, "한로", "寒露", "autumn", "공기가 제법 서늘해지는 저녁, 따뜻한 차와 짧은 글귀가 어울립니다."),
+    (10, 23, "상강", "霜降", "autumn", "서리가 내리기 전 마지막 단풍처럼, 오늘의 하루를 곱게 접어 둡니다."),
+    (11, 7, "입동", "立冬", "winter", "겨울의 문턱에 서서, 올해 채워 온 페이지들을 조용히 어루만집니다."),
+    (11, 22, "소설", "小雪", "winter", "첫눈을 기다리는 마음으로, 하얀 여백 위에 짧은 안부를 남깁니다."),
+    (12, 7, "대설", "大雪", "winter", "눈이 소복이 쌓이는 계절, 바깥보다 안쪽의 고요에 귀 기울여 보세요."),
+    (12, 21, "동지", "冬至", "winter", "가장 긴 밤의 끝에서, 내일은 아주 조금 더 긴 빛이 찾아옵니다."),
+]
+
+SEASON_META: dict[str, dict[str, Any]] = {
+    "spring": {"season_kr": "봄", "motif_name": "매화 인장", "color": 0x943E4A},
+    "summer": {"season_kr": "여름", "motif_name": "송엽 인장", "color": 0x14533E},
+    "autumn": {"season_kr": "가을", "motif_name": "단풍 인장", "color": 0x8E4424},
+    "winter": {"season_kr": "겨울", "motif_name": "설화 인장", "color": 0x263E5C},
+}
+
+
+def get_solar_term_info(date_key: str) -> dict[str, Any]:
+    """한국 시간 날짜(YYYY-MM-DD)에 해당하는 24절기 및 계절 인장 정보를 반환합니다."""
+    try:
+        dt = datetime.date.fromisoformat(date_key)
+    except ValueError:
+        dt = get_kst_now().date()
+    md = (dt.month, dt.day)
+    chosen = SOLAR_TERMS_24[-1]  # 1월 1~4일은 직전 해 동지 구간
+    for term in SOLAR_TERMS_24:
+        if (term[0], term[1]) <= md:
+            chosen = term
+        else:
+            break
+    _, _, name, hanja, season, whisper = chosen
+    meta = SEASON_META[season]
+    return {
+        "name": name,
+        "hanja": hanja,
+        "season": season,
+        "season_kr": meta["season_kr"],
+        "motif_name": meta["motif_name"],
+        "color": meta["color"],
+        "whisper": whisper,
+    }
+
+
 def get_attendance_chapter(total_days: int) -> str:
     for threshold, title in ATTENDANCE_CHAPTERS:
         if total_days >= threshold:
@@ -182,7 +244,10 @@ def get_attendance_milestone_whisper(summary: dict[str, Any]) -> str | None:
     return None
 
 
-def build_attendance_stamp_board_text(summary: dict[str, Any]) -> str:
+def build_attendance_stamp_board_text(
+    summary: dict[str, Any],
+    solar_term: dict[str, Any] | None = None,
+) -> str:
     recent_days = summary.get("recent_7_days", [])
     strip = " · ".join(
         f"{d['weekday']} {'●' if d['checked'] else '○'}"
@@ -193,11 +258,13 @@ def build_attendance_stamp_board_text(summary: dict[str, Any]) -> str:
         for d in recent_days
     ]
     first_date = summary.get("first_date") or summary.get("date_key", "")
+    term = solar_term or get_solar_term_info(str(summary.get("date_key", get_kst_date_key())))
     return (
-        f"**최근 7일 출석 도장판**\n"
+        f"**최근 7일 출석 도장판 · {term['name']}({term['hanja']}) {term['motif_name']}**\n"
         f"`{strip}`\n\n"
         + "\n".join(detail_lines)
-        + f"\n\n-# 최장 연속 출석 **{summary.get('longest_streak', 0)}일** · 이번 달 **{summary.get('month_days', 0)}일** · 첫 방문 **{first_date}**"
+        + f"\n\n-# 절기 메모: {term['whisper']}\n"
+        + f"-# 최장 연속 출석 **{summary.get('longest_streak', 0)}일** · 이번 달 **{summary.get('month_days', 0)}일** · 첫 방문 **{first_date}**"
     )
 
 
@@ -235,7 +302,9 @@ def build_attendance_embed(
     chapter_title: str,
     quote: str,
     expanded: bool = False,
+    solar_term: dict[str, Any] | None = None,
 ) -> discord.Embed:
+    term = solar_term or get_solar_term_info(str(summary.get("date_key", get_kst_date_key())))
     already = bool(summary.get("already_checked"))
     title = (
         "오늘은 이미 서재에 다녀가셨습니다"
@@ -250,15 +319,16 @@ def build_attendance_embed(
     embed = discord.Embed(
         title=title,
         description=(
-            f"**{chapter_title}** · 누적 **{summary['total_days']}일** · 연속 **{summary['current_streak']}일째** · 이번 달 **{summary['month_days']}일**\n\n"
+            f"**{term['name']}({term['hanja']}) · {term['motif_name']}** · **{chapter_title}**\n"
+            f"누적 **{summary['total_days']}일** · 연속 **{summary['current_streak']}일째** · 이번 달 **{summary['month_days']}일**\n\n"
             f"> {quote}{milestone_line}{note_line}"
         ),
-        color=COLOR_PAPER if already else COLOR_UPRIGHT,
+        color=COLOR_PAPER if already else int(term["color"]),
     )
     if expanded:
         embed.add_field(
             name="최근 7일 출석 도장판",
-            value=build_attendance_stamp_board_text(summary)[:1024],
+            value=build_attendance_stamp_board_text(summary, solar_term=term)[:1024],
             inline=False,
         )
         embed.add_field(
@@ -266,7 +336,7 @@ def build_attendance_embed(
             value=build_attendance_history_text(summary)[:1024],
             inline=False,
         )
-    embed.set_footer(text=f"여백 서재 출석부 · {summary['date_key']} · KST 기준")
+    embed.set_footer(text=f"여백 서재 출석부 · {term['name']}({term['hanja']}) · {summary['date_key']}")
     return embed
 
 
@@ -366,6 +436,217 @@ def build_rank_embed(
             inline=False,
         )
     embed.set_footer(text=f"여백 서재 랭크 · {get_kst_date_key()}")
+    return embed
+
+
+def search_tarot_cards(
+    deck: list[dict[str, Any]],
+    query: str,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """카드 이름(한/영), 코드, 로마 숫자, 아르카나, 키워드로 78장 도감을 검색합니다."""
+    q = (query or "").strip().lower()
+    if not q:
+        return deck[:limit]
+    q_compact = q.replace(" ", "")
+
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for idx, card in enumerate(deck):
+        code = str(card.get("code", "")).lower()
+        name_kr = str(card.get("nameKr", "")).lower()
+        name_kr_compact = name_kr.replace(" ", "")
+        name_en = str(card.get("nameEn", "")).lower()
+        numeral = str(card.get("numeral", "")).lower()
+        arcana_label = str(card.get("arcanaLabel", "")).lower()
+        up_keywords = [str(k).lower() for k in card.get("upright", {}).get("keywords", [])]
+        rev_keywords = [str(k).lower() for k in card.get("reversed", {}).get("keywords", [])]
+        all_keywords = up_keywords + rev_keywords
+        text_blob = " ".join(
+            [
+                str(card.get("upright", {}).get("quote", "")),
+                str(card.get("upright", {}).get("note", "")),
+                str(card.get("reversed", {}).get("quote", "")),
+                str(card.get("reversed", {}).get("note", "")),
+            ]
+        ).lower()
+
+        score = 0
+        if q in (code, name_kr, name_en, numeral) or q_compact == name_kr_compact:
+            score = 100
+        elif (
+            name_kr.startswith(q)
+            or name_kr_compact.startswith(q_compact)
+            or name_en.startswith(q)
+            or code.startswith(q)
+            or arcana_label.startswith(q)
+        ):
+            score = 80
+        elif (
+            q in name_kr
+            or q_compact in name_kr_compact
+            or q in name_en
+            or q in code
+            or q in arcana_label
+            or (len(q) >= 2 and q in numeral)
+        ):
+            score = 65
+        elif any(q in kw or q_compact in kw.replace(" ", "") for kw in all_keywords):
+            score = 45
+        elif len(q) >= 2 and q in text_blob:
+            score = 25
+
+        if score > 0:
+            scored.append((score, -idx, card))
+
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in scored[:limit]]
+
+
+def find_tarot_card(deck: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
+    """입력된 검색어에 가장 잘 맞는 카드 1장을 찾아 반환합니다."""
+    q = (query or "").strip().lower()
+    if not q:
+        return None
+    q_compact = q.replace(" ", "")
+    for card in deck:
+        if q in (
+            str(card.get("code", "")).lower(),
+            str(card.get("nameKr", "")).lower(),
+            str(card.get("nameEn", "")).lower(),
+        ) or q_compact == str(card.get("nameKr", "")).lower().replace(" ", ""):
+            return card
+    matches = search_tarot_cards(deck, query, limit=1)
+    return matches[0] if matches else None
+
+
+def build_tarot_dict_embed(card: dict[str, Any]) -> discord.Embed:
+    up = card["upright"]
+    rev = card["reversed"]
+    symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+    embed = discord.Embed(
+        title=f"{card['numeral']}. {card['nameKr']} ({card['nameEn']})",
+        description=(
+            f"**{card['arcanaLabel']}** · 코드 `{card['code']}`\n"
+            f"> {symbolism}"
+        ),
+        color=COLOR_UPRIGHT,
+    )
+    embed.add_field(
+        name=f"정방향 · {' · '.join(up['keywords'])}",
+        value=(
+            f"> {up['quote']}\n"
+            f"**질문:** {up['question']}\n"
+            f"_{up['note']}_"
+        )[:1024],
+        inline=False,
+    )
+    embed.add_field(
+        name=f"역방향 · {' · '.join(rev['keywords'])}",
+        value=(
+            f"> {rev['quote']}\n"
+            f"**질문:** {rev['question']}\n"
+            f"_{rev['note']}_"
+        )[:1024],
+        inline=False,
+    )
+    embed.set_footer(text=f"여백 78장 서재 도감 · {get_kst_date_key()}")
+    return embed
+
+
+ARCANA_DISPLAY_META: list[tuple[str, str, str]] = [
+    ("major", "메이저 아르카나 (큰 장면)", "삶의 큰 국면과 마음의 태도를 비추는 문장이 자주 머뭅니다."),
+    ("wands", "완드 · 불 (열정과 의지)", "마음속 불씨와 앞으로 나아가려는 의지의 온기가 자주 찾아옵니다."),
+    ("cups", "컵 · 물 (감정과 다정함)", "감정의 결, 사람 사이의 거리, 속마음을 비추는 문장이 자주 스칩니다."),
+    ("swords", "소드 · 바람 (사유와 기준)", "생각을 맑게 정돈하고 스스로에게 정직해지는 언어가 자주 놓입니다."),
+    ("pentacles", "펜타클 · 대지 (일상과 결실)", "매일의 습관과 시간을 들여 쌓아 올리는 단단한 결이 자주 모입니다."),
+]
+
+
+def build_my_library_arcana_text(library: dict[str, Any]) -> str:
+    counts = library.get("arcana_counts", {})
+    total = int(library.get("total_arcana_draws", 0))
+    dominant = library.get("dominant_arcana")
+    if total <= 0:
+        return (
+            "**내 마음에 자주 머문 결 (아르카나 분포)**\n"
+            "_아직 펼쳐진 타로 카드가 없습니다. `/오늘의카드` 나 `/세장뽑기` 를 펼치면 서재에 머무는 결이 조용히 기록됩니다._"
+        )
+
+    lines = [f"**내 마음에 자주 머문 결 (총 {total}장 기록)**"]
+    for key, label, _ in ARCANA_DISPLAY_META:
+        cnt = int(counts.get(key, 0))
+        pct = int(round((cnt / total) * 100)) if total > 0 else 0
+        mark = " **← 가장 자주 마주친 결**" if dominant == key and cnt > 0 else ""
+        lines.append(f"• **{label}**: `{cnt}장` ({pct}%){mark}")
+
+    for key, _, desc in ARCANA_DISPLAY_META:
+        if key == dominant:
+            lines.append(f"\n> {desc}")
+            break
+    return "\n".join(lines)
+
+
+def build_my_library_footprint_text(
+    library: dict[str, Any],
+    chapter_title: str,
+    tier_title: str,
+    *,
+    is_self: bool,
+) -> str:
+    rank = library.get("rank_profile", {})
+    att = library.get("attendance", {})
+    bm_cnt = int(library.get("bookmark_count", 0))
+    latest_bm = library.get("latest_bookmark")
+
+    lines = [
+        "**서재 발자취 요약**",
+        f"• **서재 권수 · 칭호**: 제{rank.get('level', 1)}권 ({tier_title}) · 서버 **#{rank.get('rank_position', 1)}위 / {rank.get('total_members', 1)}명**",
+        f"• **누적 쪽수**: `{int(rank.get('total_pages', 0)):,}쪽` (대화 {rank.get('message_count', 0)}회 · 출석 {rank.get('attendance_count', 0)}회 · 타로 {rank.get('tarot_count', 0)}회)",
+        f"• **서재 출석부**: {chapter_title} · 누적 **{att.get('total_days', 0)}일** · 연속 **{att.get('current_streak', 0)}일째** (최장 {att.get('longest_streak', 0)}일)",
+        f"• **보관 중인 책갈피**: `{bm_cnt}개`",
+    ]
+    if is_self and latest_bm:
+        cards = latest_bm.get("cards") or []
+        card_names = ", ".join(str(c.get("name_kr", "")) for c in cards if c.get("name_kr"))
+        memo = (latest_bm.get("memo") or "").strip()
+        memo_part = f" — “{memo}”" if memo else ""
+        lines.append(f"\n-# 가장 최근 끼워 둔 책갈피 ({latest_bm.get('created_at', '')}): **{card_names}**{memo_part}")
+    elif not is_self and bm_cnt > 0:
+        lines.append("\n-# 개인 책갈피의 상세 문장과 한 줄 기록은 본인만 열람할 수 있습니다.")
+    return "\n".join(lines)
+
+
+def build_my_library_embed(
+    library: dict[str, Any],
+    reader_name: str,
+    tier_title: str,
+    chapter_title: str,
+    solar_term: dict[str, Any],
+    *,
+    is_self: bool,
+) -> discord.Embed:
+    rank = library.get("rank_profile", {})
+    att = library.get("attendance", {})
+    embed = discord.Embed(
+        title=f"{reader_name}님의 서재 요약표",
+        description=(
+            f"**제{rank.get('level', 1)}권 ({tier_title})** · 서버 **#{rank.get('rank_position', 1)}위** · "
+            f"출석 **{att.get('total_days', 0)}일** · 책갈피 **{library.get('bookmark_count', 0)}개**\n"
+            f"-# {solar_term['name']}({solar_term['hanja']}) · {solar_term['motif_name']}"
+        ),
+        color=int(solar_term["color"]),
+    )
+    embed.add_field(
+        name="내 마음에 자주 머문 결",
+        value=build_my_library_arcana_text(library)[:1024],
+        inline=False,
+    )
+    embed.add_field(
+        name="서재 발자취 요약",
+        value=build_my_library_footprint_text(library, chapter_title, tier_title, is_self=is_self)[:1024],
+        inline=False,
+    )
+    embed.set_footer(text=f"여백 내 서재 · {att.get('date_key', get_kst_date_key())}")
     return embed
 
 HAS_COMPONENTS_V2 = (
@@ -1147,31 +1428,31 @@ if HAS_COMPONENTS_V2:
                     ],
                 ),
                 build_collapsible_item(
-                    label="서재 출석부 (/출석) 이용 방법",
-                    description="하루 한 번 조용히 도장을 찍고 7일 도장판과 칭호를 쌓아 갑니다.",
+                    label="서재 출석부 (/출석 · 24절기 계절 도장) 이용 방법",
+                    description="24절기와 사계절 인장으로 하루 한 번 도장을 찍고 7일 도장판을 채웁니다.",
                     expanded=False,
                     components=[
                         {
                             "type": 10,
                             "content": (
-                                "• `/출석` 을 실행하면 한국 시간(KST) 기준으로 하루 한 번 서재 도장이 찍히며, 짧은 문학 문장과 누적·연속 출석 기록이 함께 열립니다.\n"
-                                "• 출석 카드 아래 접기 영역에서 **최근 7일 출석 도장판 이미지**, **최근 출석 기록**, **오늘 이 서재에 다녀간 분들**을 조용히 펼쳐 볼 수 있습니다.\n"
+                                "• `/출석` 을 실행하면 한국 시간(KST) 기준으로 하루 한 번 현재 24절기와 계절(봄 매화 · 여름 송엽 · 가을 단풍 · 겨울 설화)에 맞춘 서재 도장이 찍힙니다.\n"
+                                "• 출석 카드 아래 접기 영역에서 **최근 7일 계절 출석 도장판 이미지**, **최근 출석 기록**, **오늘 이 서재에 다녀간 분들**을 조용히 펼쳐 볼 수 있습니다.\n"
                                 "• 선택 옵션 `한마디` 또는 **오늘의 한마디 남기기** 버튼으로 그날의 짧은 메모를 함께 남길 수 있습니다."
                             ),
                         }
                     ],
                 ),
                 build_collapsible_item(
-                    label="서재 랭크 카드 (/랭크 · /순위) 안내",
-                    description="대화, 출석, 타로 뽑기로 쪽수를 모아 나만의 랭크 카드를 채워 갑니다.",
+                    label="나의 서재 요약표 (/내서재) · 랭크 (/랭크 · /순위) 안내",
+                    description="출석·책갈피·랭크와 자주 마주친 아르카나 결을 한 장의 장서표로 확인합니다.",
                     expanded=False,
                     components=[
                         {
                             "type": 10,
                             "content": (
-                                "• `/랭크` 를 실행하면 프로필 이미지, 서버 순위, 현재 권수(레벨), 칭호, 잉크 진행 바가 담긴 **여백 서재 랭크 카드 이미지**가 생성됩니다.\n"
-                                "• 서버 대화(1분마다 8~14쪽), `/출석`(+30쪽+연속 보너스), 타로 뽑기(+10~12쪽), 책갈피 저장(+15쪽)으로 조용히 쪽수가 쌓입니다.\n"
-                                "• `/순위` 또는 랭크 카드 아래 접기 영역에서 이 서버의 상위 독자 순위표를 펼쳐 볼 수 있습니다."
+                                "• `/내서재` 를 실행하면 나의 누적 출석, 책갈피, 권수·쪽수, 그리고 지금까지 가장 자주 마주친 아르카나(메이저·완드·컵·소드·펜타클) 결을 한 장의 **고서 장서표 서재 요약 이미지**로 펼쳐 줍니다.\n"
+                                "• `/랭크` 에서는 프로필 이미지와 잉크 진행 바가 담긴 서재 랭크 카드를, `/순위` 에서는 이 서버의 상위 독자 순위표를 펼쳐 볼 수 있습니다.\n"
+                                "• 서버 대화(1분마다 8~14쪽), `/출석`(+30쪽+연속 보너스), 타로 뽑기(+10~12쪽), 책갈피 저장(+15쪽)으로 조용히 쪽수가 쌓입니다."
                             ),
                         }
                     ],
@@ -1191,16 +1472,16 @@ if HAS_COMPONENTS_V2:
                     ],
                 ),
                 build_collapsible_item(
-                    label=f"78장 문학 타로 덱 구성 안내 (총 {deck_count}장)",
-                    description="메이저 22장 + 마이너 56장의 정·역방향 문학 글귀가 내장되어 있습니다.",
+                    label=f"78장 서재 도감 (/타로사전 · 총 {deck_count}장)",
+                    description="카드 이름·영문·코드·키워드로 78장 전체 정·역방향 글귀를 검색합니다.",
                     expanded=False,
                     components=[
                         {
                             "type": 10,
                             "content": (
-                                "• **메이저 아르카나 (22장)**: 삶의 큰 국면과 마음의 태도를 비춥니다.\n"
-                                "• **마이너 아르카나 (56장)**: 완드(불) · 컵(물) · 소드(바람) · 펜타클(대지) 각 14장으로 이루어져 있습니다.\n"
-                                "• 모든 카드에 정방향·역방향 문학 글귀, 키워드, 오늘의 질문 하나가 개별 수록되어 있습니다."
+                                "• `/타로사전 검색어:` 에 카드 이름(`바보`, `달`, `컵 에이스`), 영문명, 코드(`M00`), 키워드(`위로`, `시작`)를 입력하면 자동완성으로 원하는 카드를 바로 찾을 수 있습니다.\n"
+                                "• **메이저 아르카나 (22장)** 와 **마이너 아르카나 (56장 · 완드·컵·소드·펜타클)** 모든 카드의 정·역방향 문학 글귀, 질문, 해설, 활판 이미지를 조용히 펼쳐 읽을 수 있습니다.\n"
+                                "• `비공개: True` 옵션을 선택하면 나에게만 보이는 서재 사전으로 열립니다."
                             ),
                         }
                     ],
@@ -1238,7 +1519,9 @@ if HAS_COMPONENTS_V2:
                     "**슬래시 명령어**\n"
                     "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
                     "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
-                    "• `/출석` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\n"
+                    "• `/타로사전` — 78장 서재 도감에서 원하는 카드 정·역방향 검색\n"
+                    "• `/출석` — 24절기 계절 도장 찍기 · 7일 도장판과 짧은 문장\n"
+                    "• `/내서재` — 출석·책갈피·랭크·아르카나 결을 한 장의 서재 요약표로 보기\n"
                     "• `/랭크` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\n"
                     "• `/순위` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\n"
                     "• `/책갈피` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
@@ -1288,7 +1571,9 @@ if HAS_COMPONENTS_V2:
                     "**슬래시 명령어**\n"
                     "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
                     "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
-                    "• `/출석` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\n"
+                    "• `/타로사전` — 78장 서재 도감에서 원하는 카드 정·역방향 검색\n"
+                    "• `/출석` — 24절기 계절 도장 찍기 · 7일 도장판과 짧은 문장\n"
+                    "• `/내서재` — 출석·책갈피·랭크·아르카나 결을 한 장의 서재 요약표로 보기\n"
                     "• `/랭크` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\n"
                     "• `/순위` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\n"
                     "• `/책갈피` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
@@ -1311,6 +1596,7 @@ if HAS_COMPONENTS_V2:
             chapter_title: str,
             quote: str,
             image_filename: str | None = None,
+            solar_term: dict[str, Any] | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
             super().__init__(timeout=600)
@@ -1320,6 +1606,7 @@ if HAS_COMPONENTS_V2:
             self.chapter_title = chapter_title
             self.quote = quote
             self.image_filename = image_filename
+            self.solar_term = solar_term or get_solar_term_info(str(summary.get("date_key", get_kst_date_key())))
             self.collapsible_placement = collapsible_placement
 
             already = bool(summary.get("already_checked"))
@@ -1336,7 +1623,7 @@ if HAS_COMPONENTS_V2:
             board_components: list[dict[str, Any]] = [
                 {
                     "type": 10,
-                    "content": build_attendance_stamp_board_text(summary),
+                    "content": build_attendance_stamp_board_text(summary, solar_term=self.solar_term),
                 }
             ]
             if image_filename:
@@ -1346,7 +1633,7 @@ if HAS_COMPONENTS_V2:
                         "items": [
                             {
                                 "media": {"url": f"attachment://{image_filename}"},
-                                "description": f"여백 서재 출석 도장판 ({summary['date_key']})",
+                                "description": f"여백 서재 출석 도장판 · {self.solar_term['name']}({self.solar_term['hanja']})",
                             }
                         ],
                     }
@@ -1354,8 +1641,8 @@ if HAS_COMPONENTS_V2:
 
             collapsible_items: list[dict[str, Any]] = [
                 build_collapsible_item(
-                    label="최근 7일 출석 도장판 펼쳐 보기",
-                    description="지난 일주일의 발자국 도장판과 최장 연속 출석 기록을 확인합니다.",
+                    label=f"최근 7일 계절 도장판 펼쳐 보기 ({self.solar_term['name']} · {self.solar_term['motif_name']})",
+                    description="지난 일주일의 24절기 계절 인장과 최장 연속 출석 기록을 확인합니다.",
                     expanded=False,
                     components=board_components,
                 ),
@@ -1400,14 +1687,14 @@ if HAS_COMPONENTS_V2:
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### {headline}\n"
-                    f"-# 여백 서재 출석부 · {summary['date_key']} · {chapter_title}\n\n"
+                    f"-# 여백 서재 출석부 · {summary['date_key']} · {self.solar_term['name']}({self.solar_term['hanja']}) {self.solar_term['motif_name']} · {chapter_title}\n\n"
                     f"> {quote}{milestone_block}\n\n"
                     f"누적 **{summary['total_days']}일** · 연속 **{summary['current_streak']}일째** · 이번 달 **{summary['month_days']}일**"
                     f"{note_block}"
                 ),
                 row,
-                discord.ui.TextDisplay("-# 여백 · 하루의 틈에 조용히 찍어 두는 서재 도장"),
-                accent_colour=COLOR_PAPER if already else COLOR_UPRIGHT,
+                discord.ui.TextDisplay(f"-# 여백 · {self.solar_term['whisper']}"),
+                accent_colour=COLOR_PAPER if already else int(self.solar_term["color"]),
             )
             self.add_item(container)
 
@@ -1457,6 +1744,7 @@ if HAS_COMPONENTS_V2:
             chapter_title: str,
             quote: str,
             reader_name: str = "",
+            solar_term: dict[str, Any] | None = None,
         ) -> None:
             super().__init__(timeout=600)
             self.storage = storage
@@ -1465,6 +1753,7 @@ if HAS_COMPONENTS_V2:
             self.chapter_title = chapter_title
             self.quote = quote
             self.reader_name = reader_name
+            self.solar_term = solar_term or get_solar_term_info(str(summary.get("date_key", get_kst_date_key())))
             self.show_board = False
             self.show_history = False
             self.image_filename = f"attendance_{summary['date_key']}.png"
@@ -1479,6 +1768,7 @@ if HAS_COMPONENTS_V2:
                     self.summary,
                     self.chapter_title,
                     reader_name=self.reader_name,
+                    solar_term=self.solar_term,
                 )
             return [discord.File(io.BytesIO(self._cached_png), filename=self.image_filename)]
 
@@ -1496,7 +1786,7 @@ if HAS_COMPONENTS_V2:
             items: list[Any] = [
                 discord.ui.TextDisplay(
                     f"### {headline}\n"
-                    f"-# 여백 서재 출석부 · {self.summary['date_key']} · {self.chapter_title}\n\n"
+                    f"-# 여백 서재 출석부 · {self.summary['date_key']} · {self.solar_term['name']}({self.solar_term['hanja']}) {self.solar_term['motif_name']} · {self.chapter_title}\n\n"
                     f"> {self.quote}\n\n"
                     f"누적 **{self.summary['total_days']}일** · 연속 **{self.summary['current_streak']}일째** · 이번 달 **{self.summary['month_days']}일**"
                     f"{note_block}"
@@ -1506,7 +1796,7 @@ if HAS_COMPONENTS_V2:
                 items.extend(
                     [
                         discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-                        discord.ui.TextDisplay(build_attendance_stamp_board_text(self.summary)),
+                        discord.ui.TextDisplay(build_attendance_stamp_board_text(self.summary, solar_term=self.solar_term)),
                     ]
                 )
                 if HAS_PIL:
@@ -1514,7 +1804,7 @@ if HAS_COMPONENTS_V2:
                         discord.ui.MediaGallery(
                             discord.MediaGalleryItem(
                                 f"attachment://{self.image_filename}",
-                                description=f"여백 서재 출석 도장판 ({self.summary['date_key']})",
+                                description=f"여백 서재 출석 도장판 · {self.solar_term['name']}({self.solar_term['hanja']})",
                             )
                         )
                     )
@@ -1821,6 +2111,315 @@ if HAS_COMPONENTS_V2:
                 accent_colour=COLOR_UPRIGHT,
             )
             self.add_item(container)
+
+    class TarotDictCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /타로사전 도감 뷰"""
+
+        def __init__(
+            self,
+            card: dict[str, Any],
+            upright_filename: str | None = None,
+            reversed_filename: str | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.card = card
+            self.collapsible_placement = collapsible_placement
+
+            up = card["upright"]
+            rev = card["reversed"]
+            up_kw = " · ".join(up["keywords"])
+            rev_kw = " · ".join(rev["keywords"])
+            symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+
+            collapsible_items: list[dict[str, Any]] = [
+                build_collapsible_item(
+                    label=f"정방향 문장 · 질문 · 해설 펼쳐 보기",
+                    description=f"키워드: {up_kw}"[:100],
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                f"**정방향 키워드** · _{up_kw}_\n\n"
+                                f"> {up['quote']}\n\n"
+                                f"**오늘의 질문 하나**\n{up['question']}\n\n"
+                                f"{build_card_commentary(card, False)}"
+                            ),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label=f"역방향 문장 · 질문 · 해설 펼쳐 보기",
+                    description=f"키워드: {rev_kw}"[:100],
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                f"**역방향 키워드** · _{rev_kw}_\n\n"
+                                f"> {rev['quote']}\n\n"
+                                f"**오늘의 질문 하나**\n{rev['question']}\n\n"
+                                f"{build_card_commentary(card, True)}"
+                            ),
+                        }
+                    ],
+                ),
+            ]
+
+            if upright_filename and reversed_filename:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label="활판 카드 이미지 펼쳐 보기 (정방향 · 역방향)",
+                        description="정방향과 180° 뒤집힌 역방향 활판 일러스트를 나란히 감상합니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 12,
+                                "items": [
+                                    {
+                                        "media": {"url": f"attachment://{upright_filename}"},
+                                        "description": f"{card['nameKr']} (정방향)",
+                                    },
+                                    {
+                                        "media": {"url": f"attachment://{reversed_filename}"},
+                                        "description": f"{card['nameKr']} (역방향)",
+                                    },
+                                ],
+                            }
+                        ],
+                    )
+                )
+
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
+                    f"-# 여백 78장 서재 도감 · {card['arcanaLabel']} · 코드 `{card['code']}`\n\n"
+                    f"> {symbolism}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    f"**정방향** — {up_kw}\n"
+                    f"**역방향** — {rev_kw}\n"
+                    "-# 아래 접기에서 정방향·역방향 문장과 해설, 활판 이미지를 조용히 펼쳐 읽을 수 있습니다."
+                ),
+                discord.ui.TextDisplay(f"-# 여백 서재 도감 · 78장 문학 타로 덱 · {get_kst_date_key()}"),
+                accent_colour=COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            if self.collapsible_placement == "inside_container":
+                result = [dict(comp) for comp in base_payload]
+                for comp in result:
+                    if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                        children = list(comp["components"])
+                        insert_idx = max(0, len(children) - 1)
+                        children.insert(insert_idx, self._collapsible_payload)
+                        children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                        comp["components"] = children
+                        return result
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement="top_level",
+            )
+
+    class TarotDictV2View(discord.ui.LayoutView):
+        """Collapsible 미지원 환경 폴백용 /타로사전 V2 뷰"""
+
+        def __init__(
+            self,
+            card: dict[str, Any],
+            upright_filename: str | None = None,
+            reversed_filename: str | None = None,
+        ) -> None:
+            super().__init__(timeout=600)
+            up = card["upright"]
+            rev = card["reversed"]
+            symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
+                    f"-# 여백 78장 서재 도감 · {card['arcanaLabel']} · 코드 `{card['code']}`\n\n"
+                    f"> {symbolism}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    f"**정방향** · _{' · '.join(up['keywords'])}_\n"
+                    f"> {up['quote']}\n"
+                    f"**질문:** {up['question']}\n"
+                    f"-# {up['note']}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    f"**역방향** · _{' · '.join(rev['keywords'])}_\n"
+                    f"> {rev['quote']}\n"
+                    f"**질문:** {rev['question']}\n"
+                    f"-# {rev['note']}"
+                ),
+            ]
+            if upright_filename and reversed_filename:
+                items.append(
+                    discord.ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            media=f"attachment://{upright_filename}",
+                            description=f"{card['nameKr']} (정방향)",
+                        ),
+                        discord.MediaGalleryItem(
+                            media=f"attachment://{reversed_filename}",
+                            description=f"{card['nameKr']} (역방향)",
+                        ),
+                    )
+                )
+            items.append(
+                discord.ui.TextDisplay(f"-# 여백 서재 도감 · 78장 문학 타로 덱 · {get_kst_date_key()}")
+            )
+            self.add_item(discord.ui.Container(*items, accent_colour=COLOR_UPRIGHT))
+
+    class MyLibraryCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /내서재 요약표 뷰"""
+
+        def __init__(
+            self,
+            library: dict[str, Any],
+            reader_name: str,
+            tier_title: str,
+            chapter_title: str,
+            solar_term: dict[str, Any],
+            *,
+            is_self: bool,
+            image_filename: str | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.collapsible_placement = collapsible_placement
+
+            rank = library.get("rank_profile", {})
+            att = library.get("attendance", {})
+            bm_cnt = int(library.get("bookmark_count", 0))
+
+            collapsible_items: list[dict[str, Any]] = [
+                build_collapsible_item(
+                    label="내 마음에 자주 머문 결 (아르카나 분포) 펼쳐 보기",
+                    description="메이저·완드·컵·소드·펜타클 중 서재에 자주 찾아온 카드의 결을 읽습니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_my_library_arcana_text(library),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label="서재 발자취 요약 (출석 · 책갈피 · 활동) 펼쳐 보기",
+                    description="누적 출석·연속 기록·보관 중인 책갈피와 서재 권수를 한눈에 돌아봅니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_my_library_footprint_text(
+                                library,
+                                chapter_title,
+                                tier_title,
+                                is_self=is_self,
+                            ),
+                        }
+                    ],
+                ),
+            ]
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            container_items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {reader_name}님의 서재\n"
+                    f"-# 제{rank.get('level', 1)}권 ({tier_title}) · 서버 #{rank.get('rank_position', 1)}위 · "
+                    f"출석 {att.get('total_days', 0)}일 · 책갈피 {bm_cnt}개 · {solar_term['name']}({solar_term['hanja']})"
+                )
+            ]
+            if image_filename:
+                container_items.append(
+                    discord.ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            media=f"attachment://{image_filename}",
+                            description=f"{reader_name}님의 여백 서재 요약표",
+                        )
+                    )
+                )
+            container_items.append(
+                discord.ui.TextDisplay(f"-# 여백 내 서재 · {solar_term['whisper']}")
+            )
+            self.add_item(discord.ui.Container(*container_items, accent_colour=int(solar_term["color"])))
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            if self.collapsible_placement == "inside_container":
+                result = [dict(comp) for comp in base_payload]
+                for comp in result:
+                    if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                        children = list(comp["components"])
+                        insert_idx = max(0, len(children) - 1)
+                        children.insert(insert_idx, self._collapsible_payload)
+                        children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                        comp["components"] = children
+                        return result
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement="top_level",
+            )
+
+    class MyLibraryV2View(discord.ui.LayoutView):
+        """Collapsible 미지원 환경 폴백용 /내서재 V2 뷰"""
+
+        def __init__(
+            self,
+            library: dict[str, Any],
+            reader_name: str,
+            tier_title: str,
+            chapter_title: str,
+            solar_term: dict[str, Any],
+            *,
+            is_self: bool,
+            image_filename: str | None = None,
+        ) -> None:
+            super().__init__(timeout=600)
+            rank = library.get("rank_profile", {})
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {reader_name}님의 서재\n"
+                    f"-# 제{rank.get('level', 1)}권 ({tier_title}) · {solar_term['name']}({solar_term['hanja']})"
+                )
+            ]
+            if image_filename:
+                items.append(
+                    discord.ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            media=f"attachment://{image_filename}",
+                            description=f"{reader_name}님의 여백 서재 요약표",
+                        )
+                    )
+                )
+            items.extend(
+                [
+                    discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                    discord.ui.TextDisplay(build_my_library_arcana_text(library)),
+                    discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                    discord.ui.TextDisplay(
+                        build_my_library_footprint_text(
+                            library,
+                            chapter_title,
+                            tier_title,
+                            is_self=is_self,
+                        )
+                    ),
+                ]
+            )
+            self.add_item(discord.ui.Container(*items, accent_colour=int(solar_term["color"])))
 
     class SingleCardV2View(discord.ui.LayoutView):
         """Collapsible 미지원 클라이언트/API 폴백용 버튼 뒤집기 V2 뷰"""
@@ -2309,6 +2908,11 @@ class YeobaekBot(commands.Bot):
             help_command=None,
         )
         self.deck = load_tarot_deck()
+        self.deck_arcana_by_id: dict[int, str] = {
+            int(c["id"]): str(c.get("arcana", ""))
+            for c in self.deck
+            if "id" in c
+        }
         db_path = Path(os.getenv("DB_PATH", str(DATA_DIR / "yeobaek.db")))
         self.storage = BookmarkStorage(db_path)
         self.started_at = get_kst_now()
@@ -2506,6 +3110,7 @@ async def slash_daily_card(
         }
     ]
     await bot.award_tarot_pages(interaction, 10)
+    await bot.storage.record_arcana_draws(interaction.user.id, [str(card.get("arcana", ""))])
     if HAS_COMPONENTS_V2:
         await interaction.response.defer()
         image_filename: str | None = None
@@ -2580,6 +3185,10 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
             }
         )
     await bot.award_tarot_pages(interaction, 12)
+    await bot.storage.record_arcana_draws(
+        interaction.user.id,
+        [str(c.get("arcana", "")) for _, c, _ in drawn],
+    )
     if HAS_COMPONENTS_V2:
         await interaction.response.defer()
         image_filenames: list[str] = []
@@ -2685,6 +3294,7 @@ async def slash_attendance(
         )
     chapter_title = get_attendance_chapter(int(summary["total_days"]))
     quote = get_attendance_quote(date_key, interaction.user.id)
+    solar_term = get_solar_term_info(date_key)
 
     if HAS_COMPONENTS_V2:
         await interaction.response.defer()
@@ -2697,6 +3307,7 @@ async def slash_attendance(
                 summary,
                 chapter_title,
                 reader_name,
+                solar_term,
             )
             raw_files.append((image_filename, png_bytes))
 
@@ -2709,6 +3320,7 @@ async def slash_attendance(
                 chapter_title=chapter_title,
                 quote=quote,
                 image_filename=image_filename,
+                solar_term=solar_term,
                 collapsible_placement=placement,
             ),
             raw_files=raw_files,
@@ -2719,10 +3331,11 @@ async def slash_attendance(
                 chapter_title=chapter_title,
                 quote=quote,
                 reader_name=reader_name,
+                solar_term=solar_term,
             ),
         )
     else:
-        embed = build_attendance_embed(summary, chapter_title, quote, expanded=False)
+        embed = build_attendance_embed(summary, chapter_title, quote, expanded=False, solar_term=solar_term)
         view = AttendanceFallbackView(
             storage=bot.storage,
             author_id=interaction.user.id,
@@ -2731,6 +3344,123 @@ async def slash_attendance(
             quote=quote,
         )
         await interaction.response.send_message(embed=embed, view=view)
+
+
+@bot.tree.command(name="내서재", description="출석·책갈피·랭크와 자주 마주친 아르카나 결을 한 장의 서재 요약표로 펼쳐 봅니다.")
+@app_commands.describe(
+    대상="서재 요약표를 볼 독자 (비워 두면 본인의 서재를 봅니다)",
+    비공개="나에게만 조용히 보이게 할지 선택합니다.",
+)
+async def slash_my_library(
+    interaction: discord.Interaction,
+    대상: discord.Member | None = None,
+    비공개: bool = False,
+) -> None:
+    target = 대상 or interaction.user
+    if target.bot:
+        await interaction.response.send_message(
+            "봇은 개인 서재를 가지고 있지 않습니다.",
+            ephemeral=True,
+        )
+        return
+
+    guild_id = interaction.guild_id or 0
+    date_key = get_kst_date_key()
+    reader_name = getattr(target, "display_name", "") or target.name
+    is_self = target.id == interaction.user.id
+    solar_term = get_solar_term_info(date_key)
+
+    library = await bot.storage.get_library_summary(
+        user_id=target.id,
+        guild_id=guild_id,
+        date_key=date_key,
+        display_name=reader_name,
+        deck_arcana_by_id=bot.deck_arcana_by_id,
+    )
+    tier_title = get_rank_tier_title(int(library["rank_profile"]["level"]))
+    chapter_title = get_attendance_chapter(max(1, int(library["attendance"]["total_days"])))
+
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer(ephemeral=비공개)
+        image_filename: str | None = None
+        raw_files: list[tuple[str, bytes]] = []
+        if HAS_PIL:
+            avatar_bytes: bytes | None = None
+            try:
+                avatar_bytes = await asyncio.wait_for(
+                    target.display_avatar.with_size(256).read(),
+                    timeout=3.5,
+                )
+            except Exception:
+                avatar_bytes = None
+            image_filename = f"library_{target.id}.png"
+            png_bytes = await asyncio.to_thread(
+                render_my_library_card_png_bytes,
+                library,
+                reader_name,
+                tier_title,
+                chapter_title,
+                solar_term,
+                avatar_bytes,
+            )
+            raw_files.append((image_filename, png_bytes))
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: MyLibraryCollapsibleV2View(
+                library=library,
+                reader_name=reader_name,
+                tier_title=tier_title,
+                chapter_title=chapter_title,
+                solar_term=solar_term,
+                is_self=is_self,
+                image_filename=image_filename,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: MyLibraryV2View(
+                library=library,
+                reader_name=reader_name,
+                tier_title=tier_title,
+                chapter_title=chapter_title,
+                solar_term=solar_term,
+                is_self=is_self,
+                image_filename=image_filename,
+            ),
+            ephemeral=비공개,
+        )
+    else:
+        embed = build_my_library_embed(
+            library,
+            reader_name,
+            tier_title,
+            chapter_title,
+            solar_term,
+            is_self=is_self,
+        )
+        files: list[discord.File] = []
+        if HAS_PIL:
+            avatar_bytes = None
+            try:
+                avatar_bytes = await asyncio.wait_for(
+                    target.display_avatar.with_size(256).read(),
+                    timeout=3.5,
+                )
+            except Exception:
+                avatar_bytes = None
+            png_bytes = await asyncio.to_thread(
+                render_my_library_card_png_bytes,
+                library,
+                reader_name,
+                tier_title,
+                chapter_title,
+                solar_term,
+                avatar_bytes,
+            )
+            fname = f"library_{target.id}.png"
+            files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
+            embed.set_image(url=f"attachment://{fname}")
+        await interaction.response.send_message(embed=embed, files=files, ephemeral=비공개)
 
 
 @bot.tree.command(name="랭크", description="서재 랭크 카드(이미지)와 현재 권수·쪽수·서버 순위를 펼쳐 봅니다.")
@@ -2868,6 +3598,85 @@ async def slash_leaderboard(interaction: discord.Interaction) -> None:
         await interaction.response.send_message(embed=embed)
 
 
+@bot.tree.command(name="타로사전", description="78장 서재 도감에서 원하는 카드의 정·역방향 문장과 해설을 찾아봅니다.")
+@app_commands.describe(
+    검색어="카드 이름(예: 바보, 달, 컵 에이스), 영문명, 코드(M00) 또는 키워드",
+    비공개="나에게만 조용히 보이게 할지 선택합니다.",
+)
+async def slash_tarot_dict(
+    interaction: discord.Interaction,
+    검색어: str,
+    비공개: bool = False,
+) -> None:
+    card = find_tarot_card(bot.deck, 검색어)
+    if not card:
+        await interaction.response.send_message(
+            f"서재 도감에서 **「{검색어}」** 와 맞는 카드를 찾지 못했습니다.\n"
+            "-# 예시: `바보`, `달`, `별`, `컵 에이스`, `소드 3`, `M00` 또는 키워드(`위로`, `시작`)로 검색해 보세요.",
+            ephemeral=True,
+        )
+        return
+
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer(ephemeral=비공개)
+        raw_files: list[tuple[str, bytes]] = []
+        up_fname: str | None = None
+        rev_fname: str | None = None
+        if HAS_PIL:
+            up_fname = f"dict_{card['code']}_up.png"
+            rev_fname = f"dict_{card['code']}_rev.png"
+            up_png, rev_png = await asyncio.gather(
+                asyncio.to_thread(render_card_png_bytes, card, False, "서재 도감 · 정방향"),
+                asyncio.to_thread(render_card_png_bytes, card, True, "서재 도감 · 역방향"),
+            )
+            raw_files.append((up_fname, up_png))
+            raw_files.append((rev_fname, rev_png))
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: TarotDictCollapsibleV2View(
+                card=card,
+                upright_filename=up_fname,
+                reversed_filename=rev_fname,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: TarotDictV2View(
+                card=card,
+                upright_filename=up_fname,
+                reversed_filename=rev_fname,
+            ),
+            ephemeral=비공개,
+        )
+    else:
+        embed = build_tarot_dict_embed(card)
+        files: list[discord.File] = []
+        if HAS_PIL:
+            up_png = await asyncio.to_thread(
+                render_card_png_bytes,
+                card,
+                False,
+                "서재 도감 · 정방향",
+            )
+            up_fname = f"dict_{card['code']}_up.png"
+            files.append(discord.File(io.BytesIO(up_png), filename=up_fname))
+            embed.set_image(url=f"attachment://{up_fname}")
+        await interaction.response.send_message(embed=embed, files=files, ephemeral=비공개)
+
+
+@slash_tarot_dict.autocomplete("검색어")
+async def slash_tarot_dict_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    matches = search_tarot_cards(bot.deck, current, limit=25)
+    choices: list[app_commands.Choice[str]] = []
+    for card in matches:
+        label = f"[{card['code']}] {card['numeral']}. {card['nameKr']} ({card['nameEn']}) · {card['arcanaLabel']}"
+        choices.append(app_commands.Choice(name=label[:100], value=str(card["code"])))
+    return choices
+
+
 def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
     embed = discord.Embed(
         title="여백 (Yeobaek) — 이용 안내",
@@ -2882,7 +3691,9 @@ def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
         value=(
             "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
             "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
-            "• `/출석` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\n"
+            "• `/타로사전` — 78장 서재 도감에서 원하는 카드 정·역방향 검색\n"
+            "• `/출석` — 24절기 계절 도장 찍기 · 7일 도장판과 짧은 문장\n"
+            "• `/내서재` — 출석·책갈피·랭크·아르카나 결을 한 장의 서재 요약표로 보기\n"
             "• `/랭크` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\n"
             "• `/순위` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\n"
             "• `/책갈피` — 저장해 둔 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
@@ -2894,6 +3705,7 @@ def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
         name="이용 팁",
         value=(
             "• 카드 아래 접기 영역에서 카드를 직접 뒤집어 **이름·문장·이미지**와 **해설**을 펼쳐 볼 수 있습니다.\n"
+            "• `/타로사전` 으로 궁금한 카드의 이름·영문·코드·키워드를 입력해 78장 도감을 바로 찾아보세요.\n"
             "• `/출석` 으로 하루 한 번 서재 도장을 찍고, `/랭크` 에서 나만의 서재 랭크 카드를 확인해 보세요.\n"
             "• 마음에 남는 문장은 **책갈피에 끼워 두기** 버튼으로 한 줄 기록과 함께 보관하세요."
         ),

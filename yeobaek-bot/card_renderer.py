@@ -250,48 +250,151 @@ def render_card_png_bytes(
     return buf.getvalue()
 
 
+SEASONAL_PALETTES: dict[str, dict[str, Any]] = {
+    "spring": {
+        "primary": (148, 62, 74),      # 연지 매화빛
+        "fill": (249, 239, 240),
+        "accent": (184, 134, 114),
+        "eng": "SPRING",
+    },
+    "summer": {
+        "primary": (20, 83, 62),       # 송엽 청록빛
+        "fill": (234, 244, 239),
+        "accent": (122, 148, 124),
+        "eng": "SUMMER",
+    },
+    "autumn": {
+        "primary": (142, 68, 36),      # 단풍 적갈빛
+        "fill": (248, 240, 231),
+        "accent": (176, 132, 84),
+        "eng": "AUTUMN",
+    },
+    "winter": {
+        "primary": (38, 62, 92),       # 설화 먹남빛
+        "fill": (237, 241, 247),
+        "accent": (132, 146, 166),
+        "eng": "WINTER",
+    },
+}
+
+
+def _draw_seasonal_motif(
+    draw: Any,
+    cx: int,
+    cy: int,
+    radius: int,
+    season: str,
+    color: tuple[int, int, int],
+) -> None:
+    """계절별 절기 도장 문양 (봄 매화 · 여름 송엽 · 가을 단풍 · 겨울 설화)"""
+    if season == "spring":
+        # 5잎 매화꽃 문양
+        petal_dist = radius * 0.48
+        petal_r = max(2, int(radius * 0.28))
+        for i in range(5):
+            ang = math.radians(i * 72 - 90)
+            px = cx + int(math.cos(ang) * petal_dist)
+            py = cy + int(math.sin(ang) * petal_dist)
+            draw.ellipse(
+                (px - petal_r, py - petal_r, px + petal_r, py + petal_r),
+                outline=color,
+                width=1,
+            )
+        draw.ellipse((cx - 2, cy - 2, cx + 2, cy + 2), fill=color)
+    elif season == "summer":
+        # 송엽/물결 4방 잎맥 문양
+        for deg in (-55, -20, 20, 55):
+            ang = math.radians(deg - 90)
+            x1 = cx + int(math.cos(ang) * radius * 0.85)
+            y1 = cy + int(math.sin(ang) * radius * 0.85)
+            draw.line((cx, cy + int(radius * 0.45), x1, y1), fill=color, width=1)
+        draw.arc(
+            (cx - int(radius * 0.6), cy + int(radius * 0.1), cx + int(radius * 0.6), cy + int(radius * 0.85)),
+            200,
+            340,
+            fill=color,
+            width=1,
+        )
+    elif season == "autumn":
+        # 단풍/은행 잎사귀 다각 문양
+        pts = []
+        for i in range(10):
+            ang = math.radians(i * 36 - 90)
+            r = radius * 0.82 if i % 2 == 0 else radius * 0.36
+            pts.append((cx + int(math.cos(ang) * r), cy + int(math.sin(ang) * r)))
+        draw.polygon(pts, outline=color)
+        draw.line((cx, cy + int(radius * 0.35), cx, cy + int(radius * 0.92)), fill=color, width=1)
+    else:
+        # 겨울 6각 설화(눈꽃) 문양
+        for i in range(6):
+            ang = math.radians(i * 60)
+            x1 = cx + int(math.cos(ang) * radius * 0.85)
+            y1 = cy + int(math.sin(ang) * radius * 0.85)
+            draw.line((cx, cy, x1, y1), fill=color, width=1)
+            mx = cx + int(math.cos(ang) * radius * 0.52)
+            my = cy + int(math.sin(ang) * radius * 0.52)
+            for delta in (-45, 45):
+                bang = math.radians(i * 60 + delta)
+                bx = mx + int(math.cos(bang) * radius * 0.25)
+                by = my + int(math.sin(bang) * radius * 0.25)
+                draw.line((mx, my, bx, by), fill=color, width=1)
+
+
 def render_attendance_stamp_png_bytes(
     summary: dict[str, Any],
     chapter_title: str,
     reader_name: str = "",
+    solar_term: dict[str, Any] | None = None,
 ) -> bytes:
-    """여백 서재 출석부 — 7일 도장판 빈티지 독서 카드 PNG 렌더링 (720x440)"""
+    """여백 서재 출석부 — 24절기 · 계절 도장판 빈티지 독서 카드 PNG 렌더링 (720x470)"""
     if not HAS_PIL:
         raise RuntimeError(
             "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
         )
 
-    width, height = 720, 440
+    season = str((solar_term or {}).get("season", "winter"))
+    palette = SEASONAL_PALETTES.get(season, SEASONAL_PALETTES["winter"])
+    primary_color = palette["primary"]
+    stamp_fill = palette["fill"]
+    accent_color = palette["accent"]
+    term_name = str((solar_term or {}).get("name", ""))
+    term_hanja = str((solar_term or {}).get("hanja", ""))
+    motif_name = str((solar_term or {}).get("motif_name", "계절 인장"))
+    term_whisper = str((solar_term or {}).get("whisper", ""))
+
+    width, height = 720, 470
     img = Image.new("RGB", (width, height), PAPER_BG)
     draw = ImageDraw.Draw(img)
 
-    # 이중 고서 테두리 및 네 모서리 잉크 점
-    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
-    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    # 이중 고서 테두리 및 네 모서리 계절 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=primary_color, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=accent_color, width=1)
     for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
-        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=primary_color)
 
-    font_header_latin = _load_font(LATIN_FONT_CANDIDATES, 14, prefer_kr=False)
+    # 상단 좌우 계절 문양 장식
+    _draw_seasonal_motif(draw, 74, 68, 16, season, accent_color)
+    _draw_seasonal_motif(draw, width - 74, 68, 16, season, accent_color)
+
+    font_header_latin = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
     font_title = _load_font(KR_FONT_CANDIDATES, 26, prefer_kr=True)
     font_sub = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
-    font_stamp = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_stamp = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
     font_day = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
     font_date = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
-    font_metric = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_metric = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
+    font_whisper = _load_font(KR_FONT_CANDIDATES, 13, prefer_kr=True)
 
-    _draw_centered_text(draw, width // 2, 58, "YEOBAEK READING ROOM · ATTENDANCE", font_header_latin, COLOR_BRONZE)
+    header_top = f"YEOBAEK READING ROOM · {palette['eng']} SEAL"
+    _draw_centered_text(draw, width // 2, 54, header_top, font_header_latin, accent_color)
     title_text = f"{reader_name}의 서재 출석부" if reader_name else "여백 서재 출석부"
-    _draw_centered_text(draw, width // 2, 96, title_text[:24], font_title, INK_DARK)
-    _draw_centered_text(
-        draw,
-        width // 2,
-        132,
-        f"{chapter_title}  ·  {summary.get('date_key', '')}",
-        font_sub,
-        COLOR_UPRIGHT,
-    )
+    _draw_centered_text(draw, width // 2, 92, title_text[:24], font_title, INK_DARK)
 
-    draw.line((64, 158, width - 64, 158), fill=INK_BORDER, width=1)
+    term_part = f"{term_name}({term_hanja}) · {motif_name}" if term_name else chapter_title
+    sub_line = f"{term_part}  ·  {summary.get('date_key', '')}"
+    _draw_centered_text(draw, width // 2, 128, sub_line, font_sub, primary_color)
+
+    draw.line((64, 156, width - 64, 156), fill=INK_BORDER, width=1)
 
     # 최근 7일 도장 슬롯
     recent_days = summary.get("recent_7_days", [])[-7:]
@@ -300,7 +403,7 @@ def render_attendance_stamp_png_bytes(
     end_x = width - 98
     step = (end_x - start_x) / max(1, count - 1) if count > 1 else 0
     cy = 236
-    radius = 30
+    radius = 31
 
     for idx, day in enumerate(recent_days):
         cx = int(start_x + idx * step)
@@ -308,16 +411,18 @@ def render_attendance_stamp_png_bytes(
         if checked:
             draw.ellipse(
                 (cx - radius, cy - radius, cx + radius, cy + radius),
-                fill=(235, 243, 237),
-                outline=COLOR_UPRIGHT,
+                fill=stamp_fill,
+                outline=primary_color,
                 width=3,
             )
             draw.ellipse(
                 (cx - radius + 5, cy - radius + 5, cx + radius - 5, cy + radius - 5),
-                outline=COLOR_BRONZE,
+                outline=accent_color,
                 width=1,
             )
-            _draw_centered_text(draw, cx, cy, "여백", font_stamp, COLOR_UPRIGHT)
+            # 은은한 계절 문양 배경 에칭
+            _draw_seasonal_motif(draw, cx, cy, radius - 9, season, accent_color)
+            _draw_centered_text(draw, cx, cy, "여백", font_stamp, primary_color)
         else:
             draw.ellipse(
                 (cx - radius, cy - radius, cx + radius, cy + radius),
@@ -332,12 +437,15 @@ def render_attendance_stamp_png_bytes(
     draw.line((64, 336, width - 64, 336), fill=INK_BORDER, width=1)
 
     metrics_line = (
+        f"{chapter_title}   ·   "
         f"누적 {summary.get('total_days', 0)}일   ·   "
         f"연속 {summary.get('current_streak', 0)}일째   ·   "
-        f"최장 {summary.get('longest_streak', 0)}일   ·   "
         f"이번 달 {summary.get('month_days', 0)}일"
     )
-    _draw_centered_text(draw, width // 2, 376, metrics_line, font_metric, INK_DARK)
+    _draw_centered_text(draw, width // 2, 372, metrics_line, font_metric, INK_DARK)
+
+    if term_whisper:
+        _draw_centered_text(draw, width // 2, 412, f"“{term_whisper}”", font_whisper, INK_MUTED)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -480,6 +588,207 @@ def render_rank_card_png_bytes(
     pr_bbox = draw.textbbox((0, 0), progress_right, font=font_bar)
     pr_w = pr_bbox[2] - pr_bbox[0]
     draw.text((bar_x1 - pr_w, 252), progress_right, fill=INK_MUTED, font=font_bar)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_my_library_card_png_bytes(
+    library: dict[str, Any],
+    reader_name: str,
+    tier_title: str,
+    chapter_title: str,
+    solar_term: dict[str, Any] | None = None,
+    avatar_bytes: bytes | None = None,
+) -> bytes:
+    """여백 /내서재 — 고서 장서표(Ex-Libris) 서재 요약표 PNG 렌더링 (900x520)"""
+    if not HAS_PIL:
+        raise RuntimeError(
+            "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
+        )
+
+    season = str((solar_term or {}).get("season", "winter"))
+    palette = SEASONAL_PALETTES.get(season, SEASONAL_PALETTES["winter"])
+    primary_color = palette["primary"]
+    stamp_fill = palette["fill"]
+    accent_color = palette["accent"]
+    term_name = str((solar_term or {}).get("name", ""))
+    term_hanja = str((solar_term or {}).get("hanja", ""))
+
+    rank_profile = library.get("rank_profile", {})
+    attendance = library.get("attendance", {})
+    bookmark_count = int(library.get("bookmark_count", 0))
+    arcana_counts = library.get("arcana_counts", {})
+    total_arcana = max(0, int(library.get("total_arcana_draws", 0)))
+    dominant = library.get("dominant_arcana")
+
+    width, height = 900, 520
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 좌측 장서표 패널 배경
+    draw.rectangle((18, 18, 274, height - 18), fill=(244, 239, 229))
+    draw.line((274, 28, 274, height - 28), fill=INK_BORDER, width=1)
+
+    # 이중 고서 테두리 및 네 모서리 계절 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=primary_color, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=accent_color, width=1)
+    for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=primary_color)
+
+    font_latin_sm = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
+    font_name = _load_font(KR_FONT_CANDIDATES, 26, prefer_kr=True)
+    font_tier = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_sub = _load_font(KR_FONT_CANDIDATES, 14, prefer_kr=True)
+    font_num = _load_font(KR_FONT_CANDIDATES, 22, prefer_kr=True)
+    font_label = _load_font(KR_FONT_CANDIDATES, 13, prefer_kr=True)
+    font_bar = _load_font(KR_FONT_CANDIDATES, 14, prefer_kr=True)
+    font_seal = _load_font(KR_FONT_CANDIDATES, 42, prefer_kr=True)
+
+    # 좌측 원형 프로필 아바타
+    avatar_cx, avatar_cy = 146, 152
+    avatar_r = 72
+    pasted_avatar = False
+    if avatar_bytes:
+        try:
+            with Image.open(io.BytesIO(avatar_bytes)) as av:
+                av_rgba = av.convert("RGBA")
+                side = min(av_rgba.width, av_rgba.height)
+                left = (av_rgba.width - side) // 2
+                top = (av_rgba.height - side) // 2
+                av_sq = av_rgba.crop((left, top, left + side, top + side))
+                resample = getattr(Image, "Resampling", Image).LANCZOS
+                av_sq = av_sq.resize((avatar_r * 2, avatar_r * 2), resample)
+                mask = Image.new("L", (avatar_r * 2, avatar_r * 2), 0)
+                mask_draw = ImageDraw.Draw(mask)
+                mask_draw.ellipse((0, 0, avatar_r * 2, avatar_r * 2), fill=255)
+                img.paste(av_sq, (avatar_cx - avatar_r, avatar_cy - avatar_r), mask)
+                pasted_avatar = True
+        except Exception:
+            pasted_avatar = False
+
+    if not pasted_avatar:
+        draw.ellipse(
+            (avatar_cx - avatar_r, avatar_cy - avatar_r, avatar_cx + avatar_r, avatar_cy + avatar_r),
+            fill=stamp_fill,
+        )
+        initial = (reader_name.strip()[:1] or "여")
+        _draw_centered_text(draw, avatar_cx, avatar_cy, initial, font_seal, primary_color)
+
+    draw.ellipse(
+        (avatar_cx - avatar_r - 5, avatar_cy - avatar_r - 5, avatar_cx + avatar_r + 5, avatar_cy + avatar_r + 5),
+        outline=primary_color,
+        width=3,
+    )
+    draw.ellipse(
+        (avatar_cx - avatar_r - 11, avatar_cy - avatar_r - 11, avatar_cx + avatar_r + 11, avatar_cy + avatar_r + 11),
+        outline=accent_color,
+        width=1,
+    )
+
+    safe_name = (reader_name or "여백의 독자")[:12]
+    _draw_centered_text(draw, avatar_cx, 260, safe_name, font_name, INK_DARK)
+    _draw_centered_text(
+        draw,
+        avatar_cx,
+        296,
+        f"제{rank_profile.get('level', 1)}권 · {tier_title}",
+        font_tier,
+        primary_color,
+    )
+    _draw_centered_text(
+        draw,
+        avatar_cx,
+        326,
+        f"서버 #{rank_profile.get('rank_position', 1)}위 · {chapter_title}",
+        font_label,
+        INK_MUTED,
+    )
+
+    # 좌측 하단 계절 장서표 인장
+    _draw_seasonal_motif(draw, avatar_cx, 404, 28, season, accent_color)
+    draw.ellipse((avatar_cx - 34, 404 - 34, avatar_cx + 34, 404 + 34), outline=primary_color, width=2)
+    _draw_centered_text(draw, avatar_cx, 404, "여백", font_tier, primary_color)
+    if term_name:
+        _draw_centered_text(draw, avatar_cx, 456, f"{term_name}({term_hanja})", font_label, INK_MUTED)
+
+    # 우측 상단 헤더
+    rx = 308
+    rx_end = width - 52
+    draw.text((rx, 46), "EX-LIBRIS · YEOBAEK MY LIBRARY", fill=accent_color, font=font_latin_sm)
+    date_badge = f"{attendance.get('date_key', '')}"
+    db_bbox = draw.textbbox((0, 0), date_badge, font=font_latin_sm)
+    draw.text((rx_end - (db_bbox[2] - db_bbox[0]), 46), date_badge, fill=INK_MUTED, font=font_latin_sm)
+
+    # 4칸 서재 요약 장부 카드
+    cards_data = [
+        ("누적 출석", f"{int(attendance.get('total_days', 0))}일"),
+        ("최장 연속", f"{int(attendance.get('longest_streak', 0))}일"),
+        ("책갈피", f"{bookmark_count}개"),
+        ("누적 쪽수", f"{int(rank_profile.get('total_pages', 0)):,}쪽"),
+    ]
+    gap = 12
+    box_w = (rx_end - rx - gap * 3) // 4
+    box_y0, box_y1 = 80, 166
+    for idx, (label, val) in enumerate(cards_data):
+        bx0 = rx + idx * (box_w + gap)
+        bx1 = bx0 + box_w
+        draw.rounded_rectangle((bx0, box_y0, bx1, box_y1), radius=8, fill=(247, 243, 234), outline=INK_BORDER, width=1)
+        _draw_centered_text(draw, (bx0 + bx1) // 2, box_y0 + 26, label, font_label, INK_MUTED)
+        _draw_centered_text(draw, (bx0 + bx1) // 2, box_y0 + 58, val, font_num, INK_DARK)
+
+    draw.line((rx, 190, rx_end, 190), fill=INK_BORDER, width=1)
+
+    # 내 마음에 자주 머문 결 (아르카나 분포)
+    draw.text((rx, 206), "내 마음에 자주 머문 결 (아르카나 분포)", fill=INK_DARK, font=font_tier)
+    total_note = f"총 {total_arcana}장의 기록" if total_arcana > 0 else "아직 펼쳐진 카드가 없습니다"
+    tn_bbox = draw.textbbox((0, 0), total_note, font=font_label)
+    draw.text((rx_end - (tn_bbox[2] - tn_bbox[0]), 210), total_note, fill=INK_MUTED, font=font_label)
+
+    arcana_rows = [
+        ("major", "메이저 · 큰 장면"),
+        ("wands", "완드 · 불의 의지"),
+        ("cups", "컵 · 물의 감정"),
+        ("swords", "소드 · 바람의 사유"),
+        ("pentacles", "펜타클 · 대지의 일상"),
+    ]
+    max_cnt = max([int(arcana_counts.get(k, 0)) for k, _ in arcana_rows] + [1])
+    bar_x0 = rx + 158
+    bar_x1 = rx_end - 56
+    bar_full_w = max(40, bar_x1 - bar_x0)
+
+    for idx, (arc_key, arc_label) in enumerate(arcana_rows):
+        y = 248 + idx * 42
+        cnt = int(arcana_counts.get(arc_key, 0))
+        is_dom = dominant == arc_key and cnt > 0
+        draw.text((rx, y + 2), arc_label, fill=primary_color if is_dom else INK_DARK, font=font_bar)
+        draw.rounded_rectangle((bar_x0, y + 4, bar_x1, y + 20), radius=8, fill=(235, 229, 218), outline=INK_BORDER, width=1)
+        if cnt > 0:
+            fill_w = max(12, int(bar_full_w * (cnt / max_cnt)))
+            draw.rounded_rectangle(
+                (bar_x0, y + 4, bar_x0 + fill_w, y + 20),
+                radius=8,
+                fill=primary_color if is_dom else accent_color,
+            )
+        cnt_text = f"{cnt}장"
+        c_bbox = draw.textbbox((0, 0), cnt_text, font=font_bar)
+        draw.text((rx_end - (c_bbox[2] - c_bbox[0]), y + 2), cnt_text, fill=primary_color if is_dom else INK_MUTED, font=font_bar)
+
+    # 하단 한 줄 요약 문구
+    dominant_lines = {
+        "major": "최근 당신의 서재에는 삶의 큰 국면을 비추는 메이저의 문장이 자주 머물렀습니다.",
+        "wands": "최근 당신의 서재에는 불씨와 추진력을 담은 완드의 온기가 자주 찾아왔습니다.",
+        "cups": "최근 당신의 서재에는 다정한 감정과 속마음을 비추는 컵의 물결이 자주 스쳤습니다.",
+        "swords": "최근 당신의 서재에는 생각을 맑게 가르는 소드의 고요한 언어가 자주 놓였습니다.",
+        "pentacles": "최근 당신의 서재에는 매일의 습관과 결실을 일구는 펜타클의 결이 자주 쌓였습니다.",
+    }
+    footer_msg = dominant_lines.get(
+        str(dominant or ""),
+        "오늘의 카드나 세 장 뽑기를 펼치면 당신의 서재에 머무는 결이 차곡차곡 그려집니다.",
+    )
+    draw.line((rx, 458, rx_end, 458), fill=INK_BORDER, width=1)
+    draw.text((rx, 470), footer_msg, fill=INK_MUTED, font=font_sub)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")

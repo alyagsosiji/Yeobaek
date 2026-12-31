@@ -145,6 +145,80 @@ function getAttendanceChapterTitle(totalDays: number): string {
   return '첫 장을 펼친 독자';
 }
 
+const SOLAR_TERMS_24: Array<[number, number, string, string, 'spring' | 'summer' | 'autumn' | 'winter', string]> = [
+  [1, 5, '소한', '小寒', 'winter', '가장 시린 바람 사이로도 서재의 온기는 조용히 남습니다.'],
+  [1, 20, '대한', '大寒', 'winter', '깊은 겨울 끝자락, 차분히 숨을 고르며 다음 장을 기다립니다.'],
+  [2, 4, '입춘', '立春', 'spring', '아직 찬 공기 너머로 새 계절의 첫 문장이 조심스레 열립니다.'],
+  [2, 19, '우수', '雨水', 'spring', '얼어 있던 마음의 틈이 봄비처럼 서서히 풀려 가는 때입니다.'],
+  [3, 5, '경칩', '驚蟄', 'spring', '잠들어 있던 작은 다짐들이 기지개를 켜며 깨어나는 절기입니다.'],
+  [3, 20, '춘분', '春分', 'spring', '낮과 밤이 고르게 마주 앉듯, 마음의 무게도 잠시 균형을 찾습니다.'],
+  [4, 4, '청명', '淸明', 'spring', '하늘이 맑게 트이는 날, 복잡한 생각도 한 줄로 단정해집니다.'],
+  [4, 20, '곡우', '穀雨', 'spring', '조용히 내리는 비가 씨앗을 적시듯, 오늘의 기록이 천천히 자랍니다.'],
+  [5, 5, '입하', '立夏', 'summer', '초록이 짙어지는 문턱에서, 마음의 페이지도 한결 선명해집니다.'],
+  [5, 21, '소만', '小滿', 'summer', '햇살이 차오르는 계절, 크지 않은 기쁨들이 촘촘히 채워집니다.'],
+  [6, 5, '망종', '芒種', 'summer', '지금 심어 두는 다정한 습관 하나가 머지않은 계절의 볕이 됩니다.'],
+  [6, 21, '하지', '夏至', 'summer', '해가 가장 오래 머무는 날, 서두르지 않고 하루의 빛을 건넵니다.'],
+  [7, 7, '소서', '小暑', 'summer', '더위가 스며드는 오후, 서재의 그늘 아래서 잠시 숨을 식혀 보세요.'],
+  [7, 22, '대서', '大暑', 'summer', '뜨거운 한여름 한가운데일수록 차분한 여백 한 뼘이 귀해집니다.'],
+  [8, 7, '입추', '立秋', 'autumn', '아직 남은 더위 끝자락에 선선한 저녁 바람 한 줄기가 섞입니다.'],
+  [8, 23, '처서', '處暑', 'autumn', '여름의 소란이 물러나고, 책장을 넘기기 좋은 고요가 돌아옵니다.'],
+  [9, 7, '백로', '白露', 'autumn', '아침 풀잎에 맑은 이슬이 맺히듯, 생각도 또렷한 문장으로 고입니다.'],
+  [9, 22, '추분', '秋分', 'autumn', '빛과 어둠이 나란히 서는 날, 지나온 계절을 담담히 돌아봅니다.'],
+  [10, 8, '한로', '寒露', 'autumn', '공기가 제법 서늘해지는 저녁, 따뜻한 차와 짧은 글귀가 어울립니다.'],
+  [10, 23, '상강', '霜降', 'autumn', '서리가 내리기 전 마지막 단풍처럼, 오늘의 하루를 곱게 접어 둡니다.'],
+  [11, 7, '입동', '立冬', 'winter', '겨울의 문턱에 서서, 올해 채워 온 페이지들을 조용히 어루만집니다.'],
+  [11, 22, '소설', '小雪', 'winter', '첫눈을 기다리는 마음으로, 하얀 여백 위에 짧은 안부를 남깁니다.'],
+  [12, 7, '대설', '大雪', 'winter', '눈이 소복이 쌓이는 계절, 바깥보다 안쪽의 고요에 귀 기울여 보세요.'],
+  [12, 21, '동지', '冬至', 'winter', '가장 긴 밤의 끝에서, 내일은 아주 조금 더 긴 빛이 찾아옵니다.'],
+];
+
+function getSolarTermInfo(dateKey: string) {
+  const [, mmStr, ddStr] = dateKey.split('-');
+  const m = Number(mmStr || 12);
+  const d = Number(ddStr || 21);
+  let chosen = SOLAR_TERMS_24[SOLAR_TERMS_24.length - 1];
+  for (const term of SOLAR_TERMS_24) {
+    if (term[0] < m || (term[0] === m && term[1] <= d)) {
+      chosen = term;
+    } else {
+      break;
+    }
+  }
+  const [, , name, hanja, season, whisper] = chosen;
+  const styles = {
+    spring: {
+      motifName: '매화 인장',
+      eng: 'SPRING SEAL',
+      borderClass: 'border-[#943E4A]',
+      textClass: 'text-[#943E4A]',
+      stampClass: 'border-2 border-[#943E4A] bg-[#F9EFF0] text-[#943E4A]',
+    },
+    summer: {
+      motifName: '송엽 인장',
+      eng: 'SUMMER SEAL',
+      borderClass: 'border-[#14533E]',
+      textClass: 'text-[#14533E]',
+      stampClass: 'border-2 border-[#14533E] bg-[#EAF4EF] text-[#14533E]',
+    },
+    autumn: {
+      motifName: '단풍 인장',
+      eng: 'AUTUMN SEAL',
+      borderClass: 'border-[#8E4424]',
+      textClass: 'text-[#8E4424]',
+      stampClass: 'border-2 border-[#8E4424] bg-[#F8F0E7] text-[#8E4424]',
+    },
+    winter: {
+      motifName: '설화 인장',
+      eng: 'WINTER SEAL',
+      borderClass: 'border-[#263E5C]',
+      textClass: 'text-[#263E5C]',
+      stampClass: 'border-2 border-[#263E5C] bg-[#EDF1F7] text-[#263E5C]',
+    },
+  }[season];
+
+  return { name, hanja, season, whisper, ...styles };
+}
+
 function loadInitialAttendance(todayKey: string): AttendanceRecord[] {
   try {
     const raw = localStorage.getItem(ATTENDANCE_STORAGE_KEY);
@@ -200,6 +274,7 @@ function computeAttendanceStats(records: AttendanceRecord[], todayKey: string) {
 
   const todayRecord = map.get(todayKey) ?? null;
   const quoteIdx = todayKey.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % ATTENDANCE_QUOTES.length;
+  const solarTerm = getSolarTermInfo(todayKey);
 
   return {
     checkedToday: Boolean(todayRecord),
@@ -211,6 +286,7 @@ function computeAttendanceStats(records: AttendanceRecord[], todayKey: string) {
     firstDate: sortedDates[0] ?? todayKey,
     chapterTitle: getAttendanceChapterTitle(Math.max(1, sortedDates.length)),
     quote: ATTENDANCE_QUOTES[quoteIdx],
+    solarTerm,
     recent7,
     recentEntries: [...records].sort((a, b) => b.dateKey.localeCompare(a.dateKey)).slice(0, 7),
   };
@@ -491,7 +567,7 @@ export function SimulatorView({
         <div>
           <p className="text-xs text-[#6B655E] mb-1">지원 명령어</p>
           <p className="font-mono-code text-xs text-[#1C1917] leading-6">
-            /오늘의카드 · /세장뽑기 · /출석 · /랭크 · /순위 · /책갈피 · /도움말 · !버전 · !여백
+            /오늘의카드 · /세장뽑기 · /타로사전 · /출석 · /내서재 · /랭크 · /순위 · /책갈피 · /도움말 · !버전 · !여백
           </p>
         </div>
       </section>
@@ -1036,7 +1112,8 @@ export function SimulatorView({
                             : '아직 오늘의 도장을 찍지 않았습니다'}
                       </p>
                       <p className="text-xs text-[#949BA4]">
-                        여백 서재 출석부 · {todayKey} · {attendanceStats.chapterTitle}
+                        여백 서재 출석부 · {todayKey} · {attendanceStats.solarTerm.name}({attendanceStats.solarTerm.hanja}){' '}
+                        {attendanceStats.solarTerm.motifName} · {attendanceStats.chapterTitle}
                       </p>
                     </div>
 
@@ -1070,10 +1147,11 @@ export function SimulatorView({
                           >
                             <div className="min-w-0">
                               <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                                최근 7일 출석 도장판 펼쳐 보기
+                                최근 7일 계절 도장판 펼쳐 보기 ({attendanceStats.solarTerm.name} ·{' '}
+                                {attendanceStats.solarTerm.motifName})
                               </p>
                               <p className="text-[11px] text-[#949BA4] truncate">
-                                지난 일주일의 발자국 도장판과 최장 연속 출석 기록을 확인합니다.
+                                지난 일주일의 24절기 계절 인장과 최장 연속 출석 기록을 확인합니다.
                               </p>
                             </div>
                             {attendanceBoardOpen ? (
@@ -1089,17 +1167,20 @@ export function SimulatorView({
                                   .map((d) => `${d.weekday} ${d.checked ? '●' : '○'}`)
                                   .join(' · ')}
                               </p>
-                              {/* Vintage Stamp Card Preview */}
-                              <div className="rounded border-2 border-[#14532D] bg-[#FBF7EE] text-[#1C1917] p-4 space-y-3">
+                              {/* Vintage Seasonal Stamp Card Preview */}
+                              <div
+                                className={`rounded border-2 ${attendanceStats.solarTerm.borderClass} bg-[#FBF7EE] text-[#1C1917] p-4 space-y-3`}
+                              >
                                 <div className="text-center border-b border-[#D6CEBE] pb-2.5">
                                   <p className="font-serif-latin text-[10px] tracking-[0.2em] text-[#A68A64]">
-                                    YEOBAEK READING ROOM · ATTENDANCE
+                                    YEOBAEK READING ROOM · {attendanceStats.solarTerm.eng}
                                   </p>
                                   <p className="font-serif-kr text-sm text-[#1C1917] mt-0.5">
                                     여백 서재 출석부
                                   </p>
-                                  <p className="text-[11px] text-[#14532D]">
-                                    {attendanceStats.chapterTitle} · {todayKey}
+                                  <p className={`text-[11px] ${attendanceStats.solarTerm.textClass}`}>
+                                    {attendanceStats.solarTerm.name}({attendanceStats.solarTerm.hanja}) ·{' '}
+                                    {attendanceStats.solarTerm.motifName} · {todayKey}
                                   </p>
                                 </div>
                                 <div className="grid grid-cols-7 gap-1.5 text-center">
@@ -1108,7 +1189,7 @@ export function SimulatorView({
                                       <div
                                         className={`w-9 h-9 rounded-full flex items-center justify-center text-[10px] font-serif-kr ${
                                           day.checked
-                                            ? 'border-2 border-[#14532D] bg-[#EBF3ED] text-[#14532D]'
+                                            ? attendanceStats.solarTerm.stampClass
                                             : 'border border-[#D6CEBE] text-[#A8A29E]'
                                         }`}
                                       >
@@ -1121,10 +1202,15 @@ export function SimulatorView({
                                     </div>
                                   ))}
                                 </div>
-                                <p className="text-center text-[11px] text-[#44403C] border-t border-[#D6CEBE] pt-2">
-                                  누적 {attendanceStats.totalDays}일 · 연속 {attendanceStats.currentStreak}일째 ·
-                                  최장 {attendanceStats.longestStreak}일 · 이번 달 {attendanceStats.monthDays}일
-                                </p>
+                                <div className="text-center border-t border-[#D6CEBE] pt-2 space-y-1">
+                                  <p className="text-[11px] text-[#44403C]">
+                                    {attendanceStats.chapterTitle} · 누적 {attendanceStats.totalDays}일 · 연속{' '}
+                                    {attendanceStats.currentStreak}일째 · 이번 달 {attendanceStats.monthDays}일
+                                  </p>
+                                  <p className="text-[10px] text-[#6B655E] font-serif-kr">
+                                    “{attendanceStats.solarTerm.whisper}”
+                                  </p>
+                                </div>
                               </div>
                             </div>
                           )}

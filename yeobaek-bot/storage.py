@@ -75,6 +75,17 @@ class BookmarkStorage:
             await db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_user_ranks_board ON user_ranks (guild_id, total_pages DESC, user_id ASC)"
             )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_arcana_stats (
+                    user_id INTEGER NOT NULL,
+                    arcana TEXT NOT NULL,
+                    draw_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (user_id, arcana)
+                )
+                """
+            )
             await db.commit()
 
     async def add_bookmark(
@@ -535,3 +546,134 @@ class BookmarkStorage:
                 }
             )
         return results
+
+    async def record_arcana_draws(self, user_id: int, arcanas: list[str]) -> None:
+        valid = [a for a in arcanas if a in ("major", "wands", "cups", "swords", "pentacles")]
+        if not valid:
+            return
+        now_str = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+        counts: dict[str, int] = {}
+        for arc in valid:
+            counts[arc] = counts.get(arc, 0) + 1
+
+        async with aiosqlite.connect(self.db_path) as db:
+            for arc, inc in counts.items():
+                await db.execute(
+                    """
+                    INSERT INTO user_arcana_stats (user_id, arcana, draw_count, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(user_id, arcana) DO UPDATE SET
+                        draw_count = user_arcana_stats.draw_count + excluded.draw_count,
+                        updated_at = excluded.updated_at
+                    """,
+                    (user_id, arc, inc, now_str),
+                )
+            await db.commit()
+
+    async def get_library_summary(
+        self,
+        user_id: int,
+        guild_id: int,
+        date_key: str,
+        display_name: str,
+        deck_arcana_by_id: dict[int, str],
+    ) -> dict[str, Any]:
+        rank_profile = await self.get_rank_profile(
+            guild_id=guild_id,
+            user_id=user_id,
+            display_name=display_name,
+        )
+        attendance = await self.get_attendance_summary(
+            user_id=user_id,
+            guild_id=guild_id,
+            date_key=date_key,
+            already_checked=False,
+        )
+
+        arcana_counts: dict[str, int] = {
+            "major": 0,
+            "wands": 0,
+            "cups": 0,
+            "swords": 0,
+            "pentacles": 0,
+        }
+        latest_bookmark: dict[str, Any] | None = None
+        bookmark_count = 0
+
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            bm_cnt_cur = await db.execute(
+                "SELECT COUNT(*) AS cnt FROM bookmarks WHERE user_id = ?",
+                (user_id,),
+            )
+            bm_cnt_row = await bm_cnt_cur.fetchone()
+            bookmark_count = int(bm_cnt_row["cnt"]) if bm_cnt_row else 0
+
+            bm_latest_cur = await db.execute(
+                """
+                SELECT id, spread_type, cards_json, memo, created_at
+                FROM bookmarks
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            )
+            bm_latest_row = await bm_latest_cur.fetchone()
+            if bm_latest_row is not None:
+                try:
+                    latest_cards = json.loads(bm_latest_row["cards_json"])
+                except Exception:
+                    latest_cards = []
+                latest_bookmark = {
+                    "id": bm_latest_row["id"],
+                    "spread_type": bm_latest_row["spread_type"],
+                    "cards": latest_cards,
+                    "memo": bm_latest_row["memo"],
+                    "created_at": bm_latest_row["created_at"],
+                }
+
+            arc_cur = await db.execute(
+                "SELECT arcana, draw_count FROM user_arcana_stats WHERE user_id = ?",
+                (user_id,),
+            )
+            for row in await arc_cur.fetchall():
+                arc = str(row["arcana"])
+                if arc in arcana_counts:
+                    arcana_counts[arc] = int(row["draw_count"])
+
+            # 기존 이용자의 저장된 책갈피가 있고 아직 아르카나 통계가 비어 있다면 책갈피 기반으로 보완
+            if sum(arcana_counts.values()) == 0 and bookmark_count > 0:
+                bm_all_cur = await db.execute(
+                    "SELECT cards_json FROM bookmarks WHERE user_id = ? ORDER BY id DESC LIMIT 100",
+                    (user_id,),
+                )
+                for row in await bm_all_cur.fetchall():
+                    try:
+                        cards = json.loads(row["cards_json"])
+                    except Exception:
+                        continue
+                    for item in cards:
+                        cid = item.get("card_id")
+                        if isinstance(cid, int) and cid in deck_arcana_by_id:
+                            arc = deck_arcana_by_id[cid]
+                            if arc in arcana_counts:
+                                arcana_counts[arc] += 1
+
+        total_arcana_draws = sum(arcana_counts.values())
+        dominant_arcana: str | None = None
+        if total_arcana_draws > 0:
+            dominant_arcana = max(
+                ("major", "wands", "cups", "swords", "pentacles"),
+                key=lambda key: arcana_counts[key],
+            )
+
+        return {
+            "rank_profile": rank_profile,
+            "attendance": attendance,
+            "bookmark_count": bookmark_count,
+            "latest_bookmark": latest_bookmark,
+            "arcana_counts": arcana_counts,
+            "total_arcana_draws": total_arcana_draws,
+            "dominant_arcana": dominant_arcana,
+        }
