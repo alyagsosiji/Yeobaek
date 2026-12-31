@@ -1,0 +1,8 @@
+{
+  "name": "여백 — 문학 타로 디스코드 봇 아카이브",
+  "description": "오늘의 문장 사이에 조용히 끼워 두는 78장 문학 타로 디스코드 봇 여백의 체험 시뮬레이터, 우분투 24시간 자동 설치기, 봇 소스코드 및 약관 배포 스튜디오입니다.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

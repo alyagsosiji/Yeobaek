@@ -1,0 +1,8 @@
+# 기존 .env 및 사용자 책갈피 DB는 GitHub 수동 업데이트(!업데이트) 시 절대 건드리지 않습니다.
+.env
+.venv/
+__pycache__/
+*.py[cod]
+data/
+*.db
+*.log
