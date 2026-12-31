@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import hashlib
+import io
 import json
 import os
 import random
@@ -32,6 +33,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
+from card_renderer import render_card_png_bytes
 from git_manager import get_version_report, perform_manual_update
 from storage import BookmarkStorage
 
@@ -110,10 +112,83 @@ def draw_three_cards(deck: list[dict[str, Any]]) -> list[tuple[str, dict[str, An
     return [(pos, card, random.random() < 0.35) for pos, card in zip(positions, picked)]
 
 
+ARCANA_SYMBOLISM: dict[str, str] = {
+    "major": "메이저 아르카나는 스쳐 가는 사건보다 지금 삶의 국면과 마음의 태도를 비추는 큰 장면에 가깝습니다.",
+    "wands": "완드(불)의 카드는 마음속 열정, 하고 싶은 일의 불씨, 그리고 앞으로 나아가려는 의지의 온도를 이야기합니다.",
+    "cups": "컵(물)의 카드는 감정의 결, 사람 사이의 다정한 거리, 그리고 말로 다 적지 못한 속마음의 깊이를 비춥니다.",
+    "swords": "소드(바람)의 카드는 생각의 명료함, 고민을 가르는 기준, 그리고 스스로에게 건네는 정직한 언어와 맞닿아 있습니다.",
+    "pentacles": "펜타클(대지)의 카드는 매일의 습관, 현실의 자리, 그리고 시간을 들여 차곡차곡 쌓아 올리는 단단한 결실을 뜻합니다.",
+}
+
+HAS_COMPONENTS_V2 = hasattr(discord.ui, "LayoutView") and hasattr(discord.ui, "Container")
+
+
+def build_card_commentary(card: dict[str, Any], is_reversed: bool) -> str:
+    orientation = card["reversed"] if is_reversed else card["upright"]
+    keywords_inline = ", ".join(orientation["keywords"])
+    symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+    if is_reversed:
+        direction_guide = (
+            f"역방향으로 놓인 「{card['nameKr']}」 카드는 나쁜 징조라기보다, "
+            f"바깥으로 서두르기 전에 안쪽의 흐름({keywords_inline})을 한 번 더 살펴보라는 조용한 쉼표입니다."
+        )
+    else:
+        direction_guide = (
+            f"정방향으로 펼쳐진 「{card['nameKr']}」 카드는 지금 이 순간의 자연스러운 결({keywords_inline})을 "
+            "그대로 신뢰해도 좋다는 다정한 신호입니다."
+        )
+
+    return (
+        f"**해설 · {card['nameKr']} ({'역방향' if is_reversed else '정방향'})**\\n"
+        f"{orientation['note']} {symbolism}\\n\\n"
+        f"{direction_guide}\\n"
+        f"-# 오늘의 키워드({' · '.join(orientation['keywords'])}) 중 가장 마음에 걸리는 단어 하나만 골라 질문에 답해 보세요."
+    )
+
+
+def build_three_spread_commentary(
+    drawn: list[tuple[str, dict[str, Any], bool]],
+) -> str:
+    reversed_count = sum(1 for _, _, rev in drawn if rev)
+    if reversed_count == 0:
+        overview = (
+            "세 장 모두 정방향으로 놓여, 지나온 시간에서 오늘과 내일로 이어지는 흐름이 "
+            "비교적 막힘없이 순탄하게 이어지고 있습니다."
+        )
+    elif reversed_count == 3:
+        overview = (
+            "세 장 모두 역방향으로 놓여, 바깥의 속도를 잠시 늦추고 내면의 여백과 호흡을 "
+            "정돈할 때 가장 큰 힘이 돌아오는 시기입니다."
+        )
+    else:
+        overview = (
+            "정방향의 추진력과 역방향의 돌아봄이 함께 섞여 있어, 밀고 나갈 일과 "
+            "잠시 숨 고를 일을 가려내면 하루가 한결 가벼워집니다."
+        )
+
+    lines = ["**세 장 흐름 해설**", overview, ""]
+    role_hints = {
+        "지난날": "지금의 마음을 만든 배경으로 작용했습니다.",
+        "오늘": "현재 가장 또렷하게 마주한 마음의 온도입니다.",
+        "내일": "앞으로 서서히 열릴 다음 페이지의 결을 예고합니다.",
+    }
+    for position, card, is_reversed in drawn:
+        orientation = card["reversed"] if is_reversed else card["upright"]
+        direction_label = "역방향" if is_reversed else "정방향"
+        kw = " · ".join(orientation["keywords"])
+        lines.append(
+            f"**[{position}] {card['nameKr']} ({direction_label})**\\n"
+            f"{orientation['note']} ({kw}) — {role_hints.get(position, '')}"
+        )
+
+    return "\\n".join(lines)
+
+
 def build_single_card_embed(
     card: dict[str, Any],
     is_reversed: bool,
     mode_label: str,
+    expanded: bool = False,
 ) -> discord.Embed:
     orientation = card["reversed"] if is_reversed else card["upright"]
     direction_label = "역방향" if is_reversed else "정방향"
@@ -133,17 +208,19 @@ def build_single_card_embed(
         value=orientation["question"],
         inline=False,
     )
-    embed.add_field(
-        name="여백의 메모",
-        value=orientation["note"],
-        inline=False,
-    )
+    if expanded:
+        embed.add_field(
+            name="카드 해설",
+            value=build_card_commentary(card, is_reversed),
+            inline=False,
+        )
     embed.set_footer(text=f"여백 · {mode_label} · {get_kst_date_key()}")
     return embed
 
 
 def build_three_cards_embed(
     drawn: list[tuple[str, dict[str, Any], bool]],
+    expanded: bool = False,
 ) -> discord.Embed:
     embed = discord.Embed(
         title="세 장 뽑기 — 지난날과 오늘, 그리고 내일",
@@ -161,6 +238,13 @@ def build_three_cards_embed(
                 f"{orientation['quote']}\\n"
                 f"**질문:** {orientation['question']}"
             ),
+            inline=False,
+        )
+
+    if expanded:
+        embed.add_field(
+            name="흐름 해설",
+            value=build_three_spread_commentary(drawn)[:1024],
             inline=False,
         )
 
@@ -227,20 +311,35 @@ class BookmarkMemoModal(discord.ui.Modal, title="책갈피에 한 줄 기록 남
 
 
 class SaveBookmarkView(discord.ui.View):
+    """discord.py 2.6 미만 환경용 폴백 뷰 (접기/펼치기 지원)"""
+
     def __init__(
         self,
         storage: BookmarkStorage,
         author_id: int,
         spread_type: str,
         cards_payload: list[dict[str, Any]],
+        embed_builder: Any,
         button_label: str = "책갈피에 끼워 두기",
     ) -> None:
-        super().__init__(timeout=300)
+        super().__init__(timeout=600)
         self.storage = storage
         self.author_id = author_id
         self.spread_type = spread_type
         self.cards_payload = cards_payload
+        self.embed_builder = embed_builder
+        self.expanded = False
         self.save_button.label = button_label
+
+    @discord.ui.button(label="해설 펼치기", style=discord.ButtonStyle.primary)
+    async def toggle_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.expanded = not self.expanded
+        button.label = "해설 접기" if self.expanded else "해설 펼치기"
+        await interaction.response.edit_message(embed=self.embed_builder(self.expanded), view=self)
 
     @discord.ui.button(label="책갈피에 끼워 두기", style=discord.ButtonStyle.secondary)
     async def save_button(
@@ -261,6 +360,268 @@ class SaveBookmarkView(discord.ui.View):
             cards_payload=self.cards_payload,
         )
         await interaction.response.send_modal(modal)
+
+
+if HAS_COMPONENTS_V2:
+
+    class SingleCardV2View(discord.ui.LayoutView):
+        """Discord Components V2 기반 /오늘의카드 뷰 (하단 해설 + 카드 이미지 접기/펼치기)"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            card: dict[str, Any],
+            is_reversed: bool,
+            mode_label: str,
+            cards_payload: list[dict[str, Any]],
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.card = card
+            self.is_reversed = is_reversed
+            self.mode_label = mode_label
+            self.cards_payload = cards_payload
+            self.expanded = False
+            self.show_image = False
+            self.image_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
+            self._render()
+
+        def _build_attachments(self) -> list[discord.File]:
+            if not self.show_image:
+                return []
+            png_bytes = render_card_png_bytes(self.card, self.is_reversed, position_label="오늘의 문장")
+            return [discord.File(io.BytesIO(png_bytes), filename=self.image_filename)]
+
+        def _render(self) -> None:
+            self.clear_items()
+            orientation = self.card["reversed"] if self.is_reversed else self.card["upright"]
+            direction_label = "역방향" if self.is_reversed else "정방향"
+            keywords = " · ".join(orientation["keywords"])
+
+            toggle_commentary_btn = discord.ui.Button(
+                label="해설 접기" if self.expanded else "해설 펼치기",
+                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+            )
+            toggle_commentary_btn.callback = self._on_toggle_commentary
+
+            toggle_image_btn = discord.ui.Button(
+                label="카드 이미지 접기" if self.show_image else "카드 이미지 펼치기",
+                style=discord.ButtonStyle.secondary,
+            )
+            toggle_image_btn.callback = self._on_toggle_image
+
+            save_btn = discord.ui.Button(
+                label="책갈피에 끼워 두기",
+                style=discord.ButtonStyle.secondary,
+            )
+            save_btn.callback = self._on_save
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {self.card['numeral']}. {self.card['nameKr']} ({self.card['nameEn']})\\n"
+                    f"-# {self.card['arcanaLabel']} · {direction_label} · {keywords}\\n\\n"
+                    f"> {orientation['quote']}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    f"**오늘의 질문 하나**\\n{orientation['question']}"
+                ),
+            ]
+
+            if self.show_image:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.MediaGallery(
+                            discord.MediaGalleryItem(
+                                media=f"attachment://{self.image_filename}",
+                                description=f"{self.card['nameKr']} ({direction_label})",
+                            )
+                        ),
+                    ]
+                )
+
+            if self.expanded:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.TextDisplay(build_card_commentary(self.card, self.is_reversed)),
+                    ]
+                )
+
+            items.extend(
+                [
+                    discord.ui.ActionRow(toggle_commentary_btn, toggle_image_btn, save_btn),
+                    discord.ui.TextDisplay(f"-# 여백 · {self.mode_label} · {get_kst_date_key()}"),
+                ]
+            )
+
+            container = discord.ui.Container(
+                *items,
+                accent_colour=COLOR_REVERSED if self.is_reversed else COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            self.expanded = not self.expanded
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_toggle_image(self, interaction: discord.Interaction) -> None:
+            self.show_image = not self.show_image
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="daily",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
+
+    class ThreeCardsV2View(discord.ui.LayoutView):
+        """Discord Components V2 기반 /세장뽑기 뷰 (하단 해설 + 3장 카드 이미지 접기/펼치기)"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            drawn: list[tuple[str, dict[str, Any], bool]],
+            cards_payload: list[dict[str, Any]],
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.drawn = drawn
+            self.cards_payload = cards_payload
+            self.expanded = False
+            self.show_images = False
+            self.image_filenames = [
+                f"{idx + 1}_{card['code']}_{'rev' if rev else 'up'}.png"
+                for idx, (_, card, rev) in enumerate(drawn)
+            ]
+            self._render()
+
+        def _build_attachments(self) -> list[discord.File]:
+            if not self.show_images:
+                return []
+            files: list[discord.File] = []
+            for (position, card, is_reversed), fname in zip(self.drawn, self.image_filenames):
+                png_bytes = render_card_png_bytes(card, is_reversed, position_label=position)
+                files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
+            return files
+
+        def _render(self) -> None:
+            self.clear_items()
+
+            toggle_commentary_btn = discord.ui.Button(
+                label="해설 접기" if self.expanded else "세 장 해설 펼치기",
+                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+            )
+            toggle_commentary_btn.callback = self._on_toggle_commentary
+
+            toggle_images_btn = discord.ui.Button(
+                label="카드 이미지 접기" if self.show_images else "카드 이미지 펼치기 (3장)",
+                style=discord.ButtonStyle.secondary,
+            )
+            toggle_images_btn.callback = self._on_toggle_images
+
+            save_btn = discord.ui.Button(
+                label="세 장 책갈피 남기기",
+                style=discord.ButtonStyle.secondary,
+            )
+            save_btn.callback = self._on_save
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    "### 세 장 뽑기 — 지난날과 오늘, 그리고 내일\\n"
+                    "-# 시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다."
+                ),
+            ]
+
+            for position, card, is_reversed in self.drawn:
+                orientation = card["reversed"] if is_reversed else card["upright"]
+                direction_label = "역방향" if is_reversed else "정방향"
+                kw = " · ".join(orientation["keywords"])
+                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+                items.append(
+                    discord.ui.TextDisplay(
+                        f"**[{position}] {card['nameKr']} · {direction_label}**\\n"
+                        f"-# {kw}\\n"
+                        f"> {orientation['quote']}\\n"
+                        f"질문: {orientation['question']}"
+                    )
+                )
+
+            if self.show_images:
+                gallery_items = [
+                    discord.MediaGalleryItem(
+                        media=f"attachment://{fname}",
+                        description=f"[{pos}] {card['nameKr']} ({'역방향' if rev else '정방향'})",
+                    )
+                    for (pos, card, rev), fname in zip(self.drawn, self.image_filenames)
+                ]
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.MediaGallery(*gallery_items),
+                    ]
+                )
+
+            if self.expanded:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.large),
+                        discord.ui.TextDisplay(build_three_spread_commentary(self.drawn)),
+                    ]
+                )
+
+            items.extend(
+                [
+                    discord.ui.ActionRow(toggle_commentary_btn, toggle_images_btn, save_btn),
+                    discord.ui.TextDisplay(
+                        f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
+                    ),
+                ]
+            )
+
+            container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
+            self.add_item(container)
+
+        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            self.expanded = not self.expanded
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_toggle_images(self, interaction: discord.Interaction) -> None:
+            self.show_images = not self.show_images
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="three",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
 
 
 class BookmarkBrowserView(discord.ui.View):
@@ -491,7 +852,6 @@ async def slash_daily_card(
         mode_label = "한 장 뽑기"
 
     orientation = card["reversed"] if is_reversed else card["upright"]
-    embed = build_single_card_embed(card, is_reversed, mode_label)
     cards_payload = [
         {
             "card_id": card["id"],
@@ -504,19 +864,31 @@ async def slash_daily_card(
             "question": orientation["question"],
         }
     ]
-    view = SaveBookmarkView(
-        storage=bot.storage,
-        author_id=interaction.user.id,
-        spread_type="daily",
-        cards_payload=cards_payload,
-    )
-    await interaction.response.send_message(embed=embed, view=view)
+    if HAS_COMPONENTS_V2:
+        v2_view = SingleCardV2View(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            card=card,
+            is_reversed=is_reversed,
+            mode_label=mode_label,
+            cards_payload=cards_payload,
+        )
+        await interaction.response.send_message(view=v2_view)
+    else:
+        embed = build_single_card_embed(card, is_reversed, mode_label, expanded=False)
+        fallback_view = SaveBookmarkView(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            spread_type="daily",
+            cards_payload=cards_payload,
+            embed_builder=lambda exp: build_single_card_embed(card, is_reversed, mode_label, expanded=exp),
+        )
+        await interaction.response.send_message(embed=embed, view=fallback_view)
 
 
 @bot.tree.command(name="세장뽑기", description="지난날과 오늘, 그리고 내일의 흐름을 세 장의 카드로 펼칩니다.")
 async def slash_three_cards(interaction: discord.Interaction) -> None:
     drawn = draw_three_cards(bot.deck)
-    embed = build_three_cards_embed(drawn)
     cards_payload = []
     for position, card, is_reversed in drawn:
         orientation = card["reversed"] if is_reversed else card["upright"]
@@ -532,14 +904,25 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
                 "question": orientation["question"],
             }
         )
-    view = SaveBookmarkView(
-        storage=bot.storage,
-        author_id=interaction.user.id,
-        spread_type="three",
-        cards_payload=cards_payload,
-        button_label="세 장 모두 책갈피에 남기기",
-    )
-    await interaction.response.send_message(embed=embed, view=view)
+    if HAS_COMPONENTS_V2:
+        v2_view = ThreeCardsV2View(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            drawn=drawn,
+            cards_payload=cards_payload,
+        )
+        await interaction.response.send_message(view=v2_view)
+    else:
+        embed = build_three_cards_embed(drawn, expanded=False)
+        fallback_view = SaveBookmarkView(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            spread_type="three",
+            cards_payload=cards_payload,
+            embed_builder=lambda exp: build_three_cards_embed(drawn, expanded=exp),
+            button_label="세 장 모두 책갈피에 남기기",
+        )
+        await interaction.response.send_message(embed=embed, view=fallback_view)
 
 
 @bot.tree.command(name="책갈피", description="내가 모아 둔 카드와 한 줄 기록을 펼쳐 봅니다.")
@@ -1070,9 +1453,192 @@ async def perform_manual_update(repo_dir: Path, python_executable: str) -> dict[
     }
 `;
 
-export const REQUIREMENTS_TXT_CONTENT = `discord.py>=2.4.0
+export const CARD_RENDERER_PY_CONTENT = `"""
+여백 (Yeobaek) — 78장 아카이브 활판 타로 카드 이미지 생성기 (Pillow)
+- assets/cards/{코드}.png (예: M00.png) 커스텀 이미지가 있으면 해당 이미지를 사용(역방향 시 180도 회전)
+- 커스텀 이미지가 없으면 고서 활판 스타일의 540x840 PNG 카드 이미지를 자동 렌더링합니다.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont
+
+BASE_DIR = Path(__file__).resolve().parent
+CUSTOM_ASSETS_DIR = BASE_DIR / "assets" / "cards"
+
+PAPER_BG = (251, 247, 238)
+INK_DARK = (28, 25, 23)
+INK_MUTED = (107, 101, 94)
+INK_BORDER = (214, 206, 190)
+COLOR_UPRIGHT = (20, 83, 45)    # 깊은 숲 잉크
+COLOR_REVERSED = (120, 53, 15)  # 차분한 브론즈
+COLOR_BRONZE = (166, 138, 100)
+
+KR_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjoBold.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/unfonts-core/UnBatang.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+]
+
+LATIN_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+]
+
+
+def _load_font(candidates: list[str], size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _draw_emblem(canvas: Image.Image, arcana: str, accent: tuple[int, int, int], is_reversed: bool) -> None:
+    emblem = Image.new("RGBA", (320, 320), (0, 0, 0, 0))
+    d = ImageDraw.Draw(emblem)
+    cx, cy = 160, 160
+
+    # 외곽 원형 프레임
+    d.ellipse((18, 18, 302, 302), outline=(229, 223, 213, 255), width=2)
+    d.ellipse((36, 36, 284, 284), outline=(*COLOR_BRONZE, 200), width=2)
+
+    if arcana == "major":
+        # 초승달과 펼쳐진 책
+        d.ellipse((120, 58, 200, 138), fill=(*accent, 34), outline=(*accent, 255), width=3)
+        d.ellipse((142, 54, 216, 130), fill=(*PAPER_BG, 255))
+        d.rectangle((76, 174, 160, 236), outline=(*accent, 255), width=3)
+        d.rectangle((160, 174, 244, 236), outline=(*accent, 255), width=3)
+        d.line((92, 192, 146, 192), fill=(*COLOR_BRONZE, 255), width=2)
+        d.line((92, 208, 146, 208), fill=(*COLOR_BRONZE, 255), width=2)
+        d.line((174, 192, 228, 192), fill=(*COLOR_BRONZE, 255), width=2)
+        d.line((174, 208, 228, 208), fill=(*COLOR_BRONZE, 255), width=2)
+    elif arcana == "wands":
+        # 식물 지팡이와 불꽃
+        d.polygon([(160, 68), (222, 160), (160, 252), (98, 160)], outline=(*COLOR_BRONZE, 220), width=2)
+        d.line((160, 74, 160, 266), fill=(*accent, 255), width=4)
+        d.polygon([(160, 52), (176, 78), (160, 94), (144, 78)], fill=(*COLOR_BRONZE, 80), outline=(*accent, 255), width=2)
+        d.line((160, 138, 122, 108), fill=(*accent, 255), width=3)
+        d.line((160, 174, 198, 144), fill=(*accent, 255), width=3)
+        d.line((160, 212, 126, 186), fill=(*accent, 255), width=3)
+    elif arcana == "cups":
+        # 성배와 물결
+        d.pieslice((102, 76, 218, 192), start=0, end=180, fill=(*accent, 30), outline=(*accent, 255), width=3)
+        d.line((102, 134, 218, 134), fill=(*accent, 255), width=3)
+        d.line((160, 192, 160, 246), fill=(*accent, 255), width=4)
+        d.line((118, 248, 202, 248), fill=(*accent, 255), width=4)
+        d.arc((106, 86, 214, 120), start=190, end=350, fill=(*COLOR_BRONZE, 255), width=2)
+    elif arcana == "swords":
+        # 수직 검과 바람 궤적
+        d.polygon([(160, 52), (172, 82), (168, 214), (152, 214), (148, 82)], fill=(*accent, 28), outline=(*accent, 255), width=3)
+        d.line((160, 62, 160, 214), fill=(*COLOR_BRONZE, 255), width=2)
+        d.line((112, 214, 208, 214), fill=(*accent, 255), width=4)
+        d.line((160, 214, 160, 256), fill=(*accent, 255), width=4)
+        d.ellipse((151, 256, 169, 274), outline=(*accent, 255), width=3)
+    else:
+        # 펜타클 (오각별이 새겨진 원판)
+        d.ellipse((78, 78, 242, 242), fill=(*accent, 24), outline=(*accent, 255), width=3)
+        d.ellipse((90, 90, 230, 230), outline=(*COLOR_BRONZE, 220), width=2)
+        pts = []
+        for idx in range(5):
+            angle = math.radians(-90 + idx * 144)
+            pts.append((cx + 68 * math.cos(angle), cy + 68 * math.sin(angle)))
+        d.polygon(pts, outline=(*accent, 255), width=3)
+
+    if is_reversed:
+        emblem = emblem.rotate(180)
+
+    canvas.paste(emblem, (110, 210), emblem)
+
+
+def _try_custom_asset(card: dict[str, Any], is_reversed: bool) -> bytes | None:
+    code = card.get("code", "")
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        asset_path = CUSTOM_ASSETS_DIR / f"{code}{ext}"
+        if asset_path.exists():
+            with Image.open(asset_path) as img:
+                rendered = img.convert("RGB")
+                if is_reversed:
+                    rendered = rendered.rotate(180)
+                buf = io.BytesIO()
+                rendered.save(buf, format="PNG")
+                return buf.getvalue()
+    return None
+
+
+def render_card_png_bytes(
+    card: dict[str, Any],
+    is_reversed: bool,
+    position_label: str | None = None,
+) -> bytes:
+    custom = _try_custom_asset(card, is_reversed)
+    if custom is not None:
+        return custom
+
+    width, height = 540, 840
+    accent = COLOR_REVERSED if is_reversed else COLOR_UPRIGHT
+    orientation = card["reversed"] if is_reversed else card["upright"]
+    direction_text = "역방향 · REVERSED" if is_reversed else "정방향 · UPRIGHT"
+
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 이중 헤어라인 테두리
+    draw.rectangle((24, 24, width - 24, height - 24), outline=accent, width=3)
+    draw.rectangle((36, 36, width - 36, height - 36), outline=COLOR_BRONZE, width=1)
+
+    for x, y in ((36, 36), (width - 36, 36), (36, height - 36), (width - 36, height - 36)):
+        draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=accent)
+
+    font_numeral = _load_font(LATIN_FONT_CANDIDATES, 36)
+    font_sub = _load_font(KR_FONT_CANDIDATES, 18)
+    font_title_kr = _load_font(KR_FONT_CANDIDATES, 36)
+    font_title_en = _load_font(LATIN_FONT_CANDIDATES, 22)
+    font_keywords = _load_font(KR_FONT_CANDIDATES, 17)
+
+    # 상단 로마 숫자 및 정/역방향 표기
+    draw.text((width // 2, 82), str(card.get("numeral", "")), fill=accent, font=font_numeral, anchor="mm")
+    header_sub = f"{position_label} · {direction_text}" if position_label else direction_text
+    draw.text((width // 2, 126), header_sub, fill=INK_MUTED, font=font_sub, anchor="mm")
+
+    # 중앙 심볼 (역방향 시 180도 회전)
+    _draw_emblem(img, str(card.get("arcana", "major")), accent, is_reversed)
+
+    # 하단 구분선 & 타이포그래피
+    draw.line((90, 588, width - 90, 588), fill=INK_BORDER, width=2)
+    draw.text((width // 2, 650), str(card.get("nameKr", "")), fill=INK_DARK, font=font_title_kr, anchor="mm")
+    draw.text((width // 2, 694), str(card.get("nameEn", "")), fill=INK_MUTED, font=font_title_en, anchor="mm")
+    draw.text(
+        (width // 2, 748),
+        " · ".join(orientation.get("keywords", [])),
+        fill=INK_MUTED,
+        font=font_keywords,
+        anchor="mm",
+    )
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+`;
+
+export const REQUIREMENTS_TXT_CONTENT = `discord.py>=2.6.0
 python-dotenv>=1.0.1
 aiosqlite>=0.20.0
+Pillow>=10.4.0
 `;
 
 export const GITIGNORE_CONTENT = `# 기존 .env 및 사용자 책갈피 DB는 GitHub 수동 업데이트(!업데이트) 시 절대 건드리지 않습니다.
@@ -1095,22 +1661,25 @@ set -euo pipefail
 #   1. python3, python3-venv, python3-pip, git 미설치 시 apt 로 자동 설치
 #   2. 독립 가상환경(.venv) 자동 구성 및 requirements.txt 설치
 #   3. 기존 .env 파일 보호 (절대 덮어쓰지 않음) 및 DISCORD_TOKEN 존재 여부 확인
-#   4. systemd 서비스(yeobaek-bot.service) 자동 등록으로 24시간 무중단 구동
-#      (!업데이트 후 프로세스가 종료되어도 5초 내 자동으로 새 버전 재기동)
+#   4. 일반 우분투: systemd 서비스(yeobaek-bot.service)로 24시간 무중단 구동
+#      컨테이너/WSL(systemd 미사용): nohup 백그라운드 자동 재시작 루프로 24시간 구동
 #
 # 사용법:
 #   chmod +x install_and_run.sh
-#   ./install_and_run.sh              # 자동 설치 + 24시간 상시 구동(systemd)
+#   ./install_and_run.sh              # 자동 설치 + 24시간 상시 구동
 #   ./install_and_run.sh --foreground # 자동 설치 + 터미널 포그라운드 실행
-#   ./install_and_run.sh --status     # 24시간 서비스 상태 확인
+#   ./install_and_run.sh --status     # 24시간 구동 상태 확인
 #   ./install_and_run.sh --logs       # 실시간 봇 로그 보기
-#   ./install_and_run.sh --uninstall  # 24시간 서비스 해제 (.env·데이터 유지)
+#   ./install_and_run.sh --uninstall  # 24시간 구동 중지 및 해제 (.env·데이터 유지)
 # ==============================================================================
 
 BOT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_NAME="yeobaek-bot"
 SERVICE_FILE="/etc/systemd/system/\${SERVICE_NAME}.service"
 VENV_DIR="\${BOT_DIR}/.venv"
+DATA_DIR="\${BOT_DIR}/data"
+LOG_FILE="\${DATA_DIR}/yeobaek.log"
+PID_FILE="\${DATA_DIR}/yeobaek.pid"
 MODE="\${1:-service}"
 
 if [[ "\${EUID}" -eq 0 ]]; then
@@ -1125,21 +1694,75 @@ log() {
   printf "\\n[여백 설치기] %s\\n" "$1"
 }
 
+has_systemd() {
+  command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] && [[ "$(ps -p 1 -o comm= 2>/dev/null || true)" == "systemd" ]]
+}
+
+stop_background_bot() {
+  if [[ -f "\${PID_FILE}" ]]; then
+    local old_pid
+    old_pid="$(cat "\${PID_FILE}" 2>/dev/null || true)"
+    if [[ -n "\${old_pid}" ]] && kill -0 "\${old_pid}" 2>/dev/null; then
+      kill -- -"\${old_pid}" 2>/dev/null || kill "\${old_pid}" 2>/dev/null || true
+      sleep 1
+    fi
+    rm -f "\${PID_FILE}"
+  fi
+  pkill -f "\${VENV_DIR}/bin/python \${BOT_DIR}/bot.py" 2>/dev/null || true
+}
+
+start_background_watchdog() {
+  mkdir -p "\${DATA_DIR}"
+  stop_background_bot
+
+  cat > "\${DATA_DIR}/watchdog.sh" <<EOF
+#!/usr/bin/env bash
+cd "\${BOT_DIR}"
+while true; do
+  PYTHONUNBUFFERED=1 "\${VENV_DIR}/bin/python" "\${BOT_DIR}/bot.py"
+  EXIT_CODE=\$?
+  echo "[여백] 봇이 종료되었습니다(코드 \${EXIT_CODE}). 5초 후 자동으로 다시 시작합니다..."
+  sleep 5
+done
+EOF
+  chmod +x "\${DATA_DIR}/watchdog.sh"
+
+  setsid nohup "\${DATA_DIR}/watchdog.sh" >> "\${LOG_FILE}" 2>&1 < /dev/null &
+  echo $! > "\${PID_FILE}"
+  sleep 1
+}
+
 case "\${MODE}" in
   --status)
-    \${SUDO} systemctl status "\${SERVICE_NAME}" --no-pager || true
+    if has_systemd; then
+      \${SUDO} systemctl status "\${SERVICE_NAME}" --no-pager || true
+    elif [[ -f "\${PID_FILE}" ]] && kill -0 "$(cat "\${PID_FILE}")" 2>/dev/null; then
+      echo "[여백] 백그라운드 24시간 구동 중 (PID: $(cat "\${PID_FILE}"))"
+      tail -n 10 "\${LOG_FILE}" 2>/dev/null || true
+    else
+      echo "[여백] 현재 실행 중인 백그라운드 프로세스가 없습니다."
+    fi
     exit 0
     ;;
   --logs)
-    \${SUDO} journalctl -u "\${SERVICE_NAME}" -f -n 50
+    if has_systemd; then
+      \${SUDO} journalctl -u "\${SERVICE_NAME}" -f -n 50
+    else
+      mkdir -p "\${DATA_DIR}"
+      touch "\${LOG_FILE}"
+      tail -f -n 50 "\${LOG_FILE}"
+    fi
     exit 0
     ;;
   --uninstall)
-    log "24시간 서비스(\${SERVICE_NAME})를 중지하고 해제합니다. (.env 와 data/ 는 유지됩니다)"
-    \${SUDO} systemctl disable --now "\${SERVICE_NAME}" 2>/dev/null || true
-    \${SUDO} rm -f "\${SERVICE_FILE}"
-    \${SUDO} systemctl daemon-reload
-    log "서비스 해제가 완료되었습니다."
+    log "24시간 구동을 중지하고 해제합니다. (.env 와 data/ DB는 유지됩니다)"
+    if has_systemd; then
+      \${SUDO} systemctl disable --now "\${SERVICE_NAME}" 2>/dev/null || true
+      \${SUDO} rm -f "\${SERVICE_FILE}"
+      \${SUDO} systemctl daemon-reload
+    fi
+    stop_background_bot
+    log "중지 및 해제가 완료되었습니다."
     exit 0
     ;;
 esac
@@ -1161,6 +1784,10 @@ fi
 
 if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
   NEED_APT_INSTALL+=("python3-venv")
+fi
+
+if [[ ! -f /usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf ]] && [[ ! -f /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc ]]; then
+  NEED_APT_INSTALL+=("fonts-nanum")
 fi
 
 if [[ \${#NEED_APT_INSTALL[@]} -gt 0 ]]; then
@@ -1202,7 +1829,7 @@ log "필요한 Python 라이브러리를 설치·동기화합니다..."
 "\${VENV_DIR}/bin/python" -m pip install --upgrade pip
 "\${VENV_DIR}/bin/pip" install -r "\${BOT_DIR}/requirements.txt"
 
-mkdir -p "\${BOT_DIR}/data"
+mkdir -p "\${DATA_DIR}"
 
 # 4. 포그라운드 실행 모드 분기
 if [[ "\${MODE}" == "--foreground" ]]; then
@@ -1210,15 +1837,11 @@ if [[ "\${MODE}" == "--foreground" ]]; then
   exec "\${VENV_DIR}/bin/python" "\${BOT_DIR}/bot.py"
 fi
 
-# 5. 우분투 24시간 상시 구동(systemd) 서비스 등록 및 시작
-if ! command -v systemctl >/dev/null 2>&1; then
-  log "systemd 를 사용할 수 없는 환경입니다. 포그라운드 모드로 실행합니다."
-  exec "\${VENV_DIR}/bin/python" "\${BOT_DIR}/bot.py"
-fi
+# 5. systemd 지원 여부에 따라 24시간 구동 방식 자동 선택
+if has_systemd; then
+  log "24시간 상시 구동 systemd 서비스(\${SERVICE_NAME})를 등록합니다..."
 
-log "24시간 상시 구동 systemd 서비스(\${SERVICE_NAME})를 등록합니다..."
-
-\${SUDO} tee "\${SERVICE_FILE}" >/dev/null <<EOF
+  \${SUDO} tee "\${SERVICE_FILE}" >/dev/null <<EOF
 [Unit]
 Description=Yeobaek Literary Tarot Discord Bot
 After=network-online.target
@@ -1237,13 +1860,20 @@ Environment=PYTHONUNBUFFERED=1
 WantedBy=multi-user.target
 EOF
 
-\${SUDO} systemctl daemon-reload
-\${SUDO} systemctl enable "\${SERVICE_NAME}"
-\${SUDO} systemctl restart "\${SERVICE_NAME}"
+  \${SUDO} systemctl daemon-reload
+  \${SUDO} systemctl enable "\${SERVICE_NAME}"
+  \${SUDO} systemctl restart "\${SERVICE_NAME}"
+  log "설치 및 systemd 24시간 상시 구동이 완료되었습니다!"
+else
+  log "이 환경은 systemd(PID 1)를 쓰지 않는 컨테이너/WSL 환경입니다."
+  log "자동 재시작 백그라운드 모드(nohup)로 24시간 구동을 시작합니다..."
+  start_background_watchdog
+  log "백그라운드 24시간 구동이 시작되었습니다! (로그: \${LOG_FILE})"
+fi
 
-log "설치 및 24시간 상시 구동이 완료되었습니다!"
 echo "  · 상태 확인 : ./install_and_run.sh --status"
 echo "  · 로그 보기 : ./install_and_run.sh --logs"
+echo "  · 구동 중지 : ./install_and_run.sh --uninstall"
 echo "  · 수동 갱신 : 디스코드에서 봇주가 !버전 또는 !업데이트 입력"
 `;
 
@@ -1321,8 +1951,15 @@ export function getBotSourceFiles(deckJson: string): BotSourceFile[] {
       filename: 'bot.py',
       label: '봇 본체 (bot.py)',
       language: 'python',
-      summary: '/오늘의카드 · /세장뽑기 · /책갈피 슬래시 명령어 및 봇주 전용 !버전 · !업데이트',
+      summary: 'Components V2 해설·카드 이미지 접기/펼치기, /오늘의카드·/세장뽑기·/책갈피, !버전·!업데이트',
       content: BOT_PY_CONTENT,
+    },
+    {
+      filename: 'card_renderer.py',
+      label: '78장 카드 이미지 생성기',
+      language: 'python',
+      summary: 'Pillow 기반 78장 활판 타로 카드 PNG 렌더링 (역방향 180° 회전 및 커스텀 이미지 교체 지원)',
+      content: CARD_RENDERER_PY_CONTENT,
     },
     {
       filename: 'git_manager.py',

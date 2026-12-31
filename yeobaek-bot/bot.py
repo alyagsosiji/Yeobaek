@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import hashlib
+import io
 import json
 import os
 import random
@@ -24,6 +25,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
+from card_renderer import render_card_png_bytes
 from git_manager import get_version_report, perform_manual_update
 from storage import BookmarkStorage
 
@@ -102,10 +104,83 @@ def draw_three_cards(deck: list[dict[str, Any]]) -> list[tuple[str, dict[str, An
     return [(pos, card, random.random() < 0.35) for pos, card in zip(positions, picked)]
 
 
+ARCANA_SYMBOLISM: dict[str, str] = {
+    "major": "메이저 아르카나는 스쳐 가는 사건보다 지금 삶의 국면과 마음의 태도를 비추는 큰 장면에 가깝습니다.",
+    "wands": "완드(불)의 카드는 마음속 열정, 하고 싶은 일의 불씨, 그리고 앞으로 나아가려는 의지의 온도를 이야기합니다.",
+    "cups": "컵(물)의 카드는 감정의 결, 사람 사이의 다정한 거리, 그리고 말로 다 적지 못한 속마음의 깊이를 비춥니다.",
+    "swords": "소드(바람)의 카드는 생각의 명료함, 고민을 가르는 기준, 그리고 스스로에게 건네는 정직한 언어와 맞닿아 있습니다.",
+    "pentacles": "펜타클(대지)의 카드는 매일의 습관, 현실의 자리, 그리고 시간을 들여 차곡차곡 쌓아 올리는 단단한 결실을 뜻합니다.",
+}
+
+HAS_COMPONENTS_V2 = hasattr(discord.ui, "LayoutView") and hasattr(discord.ui, "Container")
+
+
+def build_card_commentary(card: dict[str, Any], is_reversed: bool) -> str:
+    orientation = card["reversed"] if is_reversed else card["upright"]
+    keywords_inline = ", ".join(orientation["keywords"])
+    symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+    if is_reversed:
+        direction_guide = (
+            f"역방향으로 놓인 「{card['nameKr']}」 카드는 나쁜 징조라기보다, "
+            f"바깥으로 서두르기 전에 안쪽의 흐름({keywords_inline})을 한 번 더 살펴보라는 조용한 쉼표입니다."
+        )
+    else:
+        direction_guide = (
+            f"정방향으로 펼쳐진 「{card['nameKr']}」 카드는 지금 이 순간의 자연스러운 결({keywords_inline})을 "
+            "그대로 신뢰해도 좋다는 다정한 신호입니다."
+        )
+
+    return (
+        f"**해설 · {card['nameKr']} ({'역방향' if is_reversed else '정방향'})**\n"
+        f"{orientation['note']} {symbolism}\n\n"
+        f"{direction_guide}\n"
+        f"-# 오늘의 키워드({' · '.join(orientation['keywords'])}) 중 가장 마음에 걸리는 단어 하나만 골라 질문에 답해 보세요."
+    )
+
+
+def build_three_spread_commentary(
+    drawn: list[tuple[str, dict[str, Any], bool]],
+) -> str:
+    reversed_count = sum(1 for _, _, rev in drawn if rev)
+    if reversed_count == 0:
+        overview = (
+            "세 장 모두 정방향으로 놓여, 지나온 시간에서 오늘과 내일로 이어지는 흐름이 "
+            "비교적 막힘없이 순탄하게 이어지고 있습니다."
+        )
+    elif reversed_count == 3:
+        overview = (
+            "세 장 모두 역방향으로 놓여, 바깥의 속도를 잠시 늦추고 내면의 여백과 호흡을 "
+            "정돈할 때 가장 큰 힘이 돌아오는 시기입니다."
+        )
+    else:
+        overview = (
+            "정방향의 추진력과 역방향의 돌아봄이 함께 섞여 있어, 밀고 나갈 일과 "
+            "잠시 숨 고를 일을 가려내면 하루가 한결 가벼워집니다."
+        )
+
+    lines = ["**세 장 흐름 해설**", overview, ""]
+    role_hints = {
+        "지난날": "지금의 마음을 만든 배경으로 작용했습니다.",
+        "오늘": "현재 가장 또렷하게 마주한 마음의 온도입니다.",
+        "내일": "앞으로 서서히 열릴 다음 페이지의 결을 예고합니다.",
+    }
+    for position, card, is_reversed in drawn:
+        orientation = card["reversed"] if is_reversed else card["upright"]
+        direction_label = "역방향" if is_reversed else "정방향"
+        kw = " · ".join(orientation["keywords"])
+        lines.append(
+            f"**[{position}] {card['nameKr']} ({direction_label})**\n"
+            f"{orientation['note']} ({kw}) — {role_hints.get(position, '')}"
+        )
+
+    return "\n".join(lines)
+
+
 def build_single_card_embed(
     card: dict[str, Any],
     is_reversed: bool,
     mode_label: str,
+    expanded: bool = False,
 ) -> discord.Embed:
     orientation = card["reversed"] if is_reversed else card["upright"]
     direction_label = "역방향" if is_reversed else "정방향"
@@ -125,17 +200,19 @@ def build_single_card_embed(
         value=orientation["question"],
         inline=False,
     )
-    embed.add_field(
-        name="여백의 메모",
-        value=orientation["note"],
-        inline=False,
-    )
+    if expanded:
+        embed.add_field(
+            name="카드 해설",
+            value=build_card_commentary(card, is_reversed),
+            inline=False,
+        )
     embed.set_footer(text=f"여백 · {mode_label} · {get_kst_date_key()}")
     return embed
 
 
 def build_three_cards_embed(
     drawn: list[tuple[str, dict[str, Any], bool]],
+    expanded: bool = False,
 ) -> discord.Embed:
     embed = discord.Embed(
         title="세 장 뽑기 — 지난날과 오늘, 그리고 내일",
@@ -153,6 +230,13 @@ def build_three_cards_embed(
                 f"{orientation['quote']}\n"
                 f"**질문:** {orientation['question']}"
             ),
+            inline=False,
+        )
+
+    if expanded:
+        embed.add_field(
+            name="흐름 해설",
+            value=build_three_spread_commentary(drawn)[:1024],
             inline=False,
         )
 
@@ -219,20 +303,35 @@ class BookmarkMemoModal(discord.ui.Modal, title="책갈피에 한 줄 기록 남
 
 
 class SaveBookmarkView(discord.ui.View):
+    """discord.py 2.6 미만 환경용 폴백 뷰 (접기/펼치기 지원)"""
+
     def __init__(
         self,
         storage: BookmarkStorage,
         author_id: int,
         spread_type: str,
         cards_payload: list[dict[str, Any]],
+        embed_builder: Any,
         button_label: str = "책갈피에 끼워 두기",
     ) -> None:
-        super().__init__(timeout=300)
+        super().__init__(timeout=600)
         self.storage = storage
         self.author_id = author_id
         self.spread_type = spread_type
         self.cards_payload = cards_payload
+        self.embed_builder = embed_builder
+        self.expanded = False
         self.save_button.label = button_label
+
+    @discord.ui.button(label="해설 펼치기", style=discord.ButtonStyle.primary)
+    async def toggle_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.expanded = not self.expanded
+        button.label = "해설 접기" if self.expanded else "해설 펼치기"
+        await interaction.response.edit_message(embed=self.embed_builder(self.expanded), view=self)
 
     @discord.ui.button(label="책갈피에 끼워 두기", style=discord.ButtonStyle.secondary)
     async def save_button(
@@ -253,6 +352,268 @@ class SaveBookmarkView(discord.ui.View):
             cards_payload=self.cards_payload,
         )
         await interaction.response.send_modal(modal)
+
+
+if HAS_COMPONENTS_V2:
+
+    class SingleCardV2View(discord.ui.LayoutView):
+        """Discord Components V2 기반 /오늘의카드 뷰 (하단 해설 + 카드 이미지 접기/펼치기)"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            card: dict[str, Any],
+            is_reversed: bool,
+            mode_label: str,
+            cards_payload: list[dict[str, Any]],
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.card = card
+            self.is_reversed = is_reversed
+            self.mode_label = mode_label
+            self.cards_payload = cards_payload
+            self.expanded = False
+            self.show_image = False
+            self.image_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
+            self._render()
+
+        def _build_attachments(self) -> list[discord.File]:
+            if not self.show_image:
+                return []
+            png_bytes = render_card_png_bytes(self.card, self.is_reversed, position_label="오늘의 문장")
+            return [discord.File(io.BytesIO(png_bytes), filename=self.image_filename)]
+
+        def _render(self) -> None:
+            self.clear_items()
+            orientation = self.card["reversed"] if self.is_reversed else self.card["upright"]
+            direction_label = "역방향" if self.is_reversed else "정방향"
+            keywords = " · ".join(orientation["keywords"])
+
+            toggle_commentary_btn = discord.ui.Button(
+                label="해설 접기" if self.expanded else "해설 펼치기",
+                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+            )
+            toggle_commentary_btn.callback = self._on_toggle_commentary
+
+            toggle_image_btn = discord.ui.Button(
+                label="카드 이미지 접기" if self.show_image else "카드 이미지 펼치기",
+                style=discord.ButtonStyle.secondary,
+            )
+            toggle_image_btn.callback = self._on_toggle_image
+
+            save_btn = discord.ui.Button(
+                label="책갈피에 끼워 두기",
+                style=discord.ButtonStyle.secondary,
+            )
+            save_btn.callback = self._on_save
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {self.card['numeral']}. {self.card['nameKr']} ({self.card['nameEn']})\n"
+                    f"-# {self.card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
+                    f"> {orientation['quote']}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    f"**오늘의 질문 하나**\n{orientation['question']}"
+                ),
+            ]
+
+            if self.show_image:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.MediaGallery(
+                            discord.MediaGalleryItem(
+                                media=f"attachment://{self.image_filename}",
+                                description=f"{self.card['nameKr']} ({direction_label})",
+                            )
+                        ),
+                    ]
+                )
+
+            if self.expanded:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.TextDisplay(build_card_commentary(self.card, self.is_reversed)),
+                    ]
+                )
+
+            items.extend(
+                [
+                    discord.ui.ActionRow(toggle_commentary_btn, toggle_image_btn, save_btn),
+                    discord.ui.TextDisplay(f"-# 여백 · {self.mode_label} · {get_kst_date_key()}"),
+                ]
+            )
+
+            container = discord.ui.Container(
+                *items,
+                accent_colour=COLOR_REVERSED if self.is_reversed else COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            self.expanded = not self.expanded
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_toggle_image(self, interaction: discord.Interaction) -> None:
+            self.show_image = not self.show_image
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="daily",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
+
+    class ThreeCardsV2View(discord.ui.LayoutView):
+        """Discord Components V2 기반 /세장뽑기 뷰 (하단 해설 + 3장 카드 이미지 접기/펼치기)"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            drawn: list[tuple[str, dict[str, Any], bool]],
+            cards_payload: list[dict[str, Any]],
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.drawn = drawn
+            self.cards_payload = cards_payload
+            self.expanded = False
+            self.show_images = False
+            self.image_filenames = [
+                f"{idx + 1}_{card['code']}_{'rev' if rev else 'up'}.png"
+                for idx, (_, card, rev) in enumerate(drawn)
+            ]
+            self._render()
+
+        def _build_attachments(self) -> list[discord.File]:
+            if not self.show_images:
+                return []
+            files: list[discord.File] = []
+            for (position, card, is_reversed), fname in zip(self.drawn, self.image_filenames):
+                png_bytes = render_card_png_bytes(card, is_reversed, position_label=position)
+                files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
+            return files
+
+        def _render(self) -> None:
+            self.clear_items()
+
+            toggle_commentary_btn = discord.ui.Button(
+                label="해설 접기" if self.expanded else "세 장 해설 펼치기",
+                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+            )
+            toggle_commentary_btn.callback = self._on_toggle_commentary
+
+            toggle_images_btn = discord.ui.Button(
+                label="카드 이미지 접기" if self.show_images else "카드 이미지 펼치기 (3장)",
+                style=discord.ButtonStyle.secondary,
+            )
+            toggle_images_btn.callback = self._on_toggle_images
+
+            save_btn = discord.ui.Button(
+                label="세 장 책갈피 남기기",
+                style=discord.ButtonStyle.secondary,
+            )
+            save_btn.callback = self._on_save
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    "### 세 장 뽑기 — 지난날과 오늘, 그리고 내일\n"
+                    "-# 시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다."
+                ),
+            ]
+
+            for position, card, is_reversed in self.drawn:
+                orientation = card["reversed"] if is_reversed else card["upright"]
+                direction_label = "역방향" if is_reversed else "정방향"
+                kw = " · ".join(orientation["keywords"])
+                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+                items.append(
+                    discord.ui.TextDisplay(
+                        f"**[{position}] {card['nameKr']} · {direction_label}**\n"
+                        f"-# {kw}\n"
+                        f"> {orientation['quote']}\n"
+                        f"질문: {orientation['question']}"
+                    )
+                )
+
+            if self.show_images:
+                gallery_items = [
+                    discord.MediaGalleryItem(
+                        media=f"attachment://{fname}",
+                        description=f"[{pos}] {card['nameKr']} ({'역방향' if rev else '정방향'})",
+                    )
+                    for (pos, card, rev), fname in zip(self.drawn, self.image_filenames)
+                ]
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.MediaGallery(*gallery_items),
+                    ]
+                )
+
+            if self.expanded:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.large),
+                        discord.ui.TextDisplay(build_three_spread_commentary(self.drawn)),
+                    ]
+                )
+
+            items.extend(
+                [
+                    discord.ui.ActionRow(toggle_commentary_btn, toggle_images_btn, save_btn),
+                    discord.ui.TextDisplay(
+                        f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
+                    ),
+                ]
+            )
+
+            container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
+            self.add_item(container)
+
+        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            self.expanded = not self.expanded
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_toggle_images(self, interaction: discord.Interaction) -> None:
+            self.show_images = not self.show_images
+            self._render()
+            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+
+        async def _on_save(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 분만 책갈피에 남길 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+
+            modal = BookmarkMemoModal(
+                storage=self.storage,
+                spread_type="three",
+                cards_payload=self.cards_payload,
+            )
+            await interaction.response.send_modal(modal)
 
 
 class BookmarkBrowserView(discord.ui.View):
@@ -483,7 +844,6 @@ async def slash_daily_card(
         mode_label = "한 장 뽑기"
 
     orientation = card["reversed"] if is_reversed else card["upright"]
-    embed = build_single_card_embed(card, is_reversed, mode_label)
     cards_payload = [
         {
             "card_id": card["id"],
@@ -496,19 +856,31 @@ async def slash_daily_card(
             "question": orientation["question"],
         }
     ]
-    view = SaveBookmarkView(
-        storage=bot.storage,
-        author_id=interaction.user.id,
-        spread_type="daily",
-        cards_payload=cards_payload,
-    )
-    await interaction.response.send_message(embed=embed, view=view)
+    if HAS_COMPONENTS_V2:
+        v2_view = SingleCardV2View(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            card=card,
+            is_reversed=is_reversed,
+            mode_label=mode_label,
+            cards_payload=cards_payload,
+        )
+        await interaction.response.send_message(view=v2_view)
+    else:
+        embed = build_single_card_embed(card, is_reversed, mode_label, expanded=False)
+        fallback_view = SaveBookmarkView(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            spread_type="daily",
+            cards_payload=cards_payload,
+            embed_builder=lambda exp: build_single_card_embed(card, is_reversed, mode_label, expanded=exp),
+        )
+        await interaction.response.send_message(embed=embed, view=fallback_view)
 
 
 @bot.tree.command(name="세장뽑기", description="지난날과 오늘, 그리고 내일의 흐름을 세 장의 카드로 펼칩니다.")
 async def slash_three_cards(interaction: discord.Interaction) -> None:
     drawn = draw_three_cards(bot.deck)
-    embed = build_three_cards_embed(drawn)
     cards_payload = []
     for position, card, is_reversed in drawn:
         orientation = card["reversed"] if is_reversed else card["upright"]
@@ -524,14 +896,25 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
                 "question": orientation["question"],
             }
         )
-    view = SaveBookmarkView(
-        storage=bot.storage,
-        author_id=interaction.user.id,
-        spread_type="three",
-        cards_payload=cards_payload,
-        button_label="세 장 모두 책갈피에 남기기",
-    )
-    await interaction.response.send_message(embed=embed, view=view)
+    if HAS_COMPONENTS_V2:
+        v2_view = ThreeCardsV2View(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            drawn=drawn,
+            cards_payload=cards_payload,
+        )
+        await interaction.response.send_message(view=v2_view)
+    else:
+        embed = build_three_cards_embed(drawn, expanded=False)
+        fallback_view = SaveBookmarkView(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            spread_type="three",
+            cards_payload=cards_payload,
+            embed_builder=lambda exp: build_three_cards_embed(drawn, expanded=exp),
+            button_label="세 장 모두 책갈피에 남기기",
+        )
+        await interaction.response.send_message(embed=embed, view=fallback_view)
 
 
 @bot.tree.command(name="책갈피", description="내가 모아 둔 카드와 한 줄 기록을 펼쳐 봅니다.")

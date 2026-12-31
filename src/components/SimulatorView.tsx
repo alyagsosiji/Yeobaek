@@ -2,16 +2,27 @@ import { useState } from 'react';
 import {
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   GitBranch,
+  Image as ImageIcon,
   RefreshCw,
   RotateCcw,
   Shuffle,
   Trash2,
   X,
 } from 'lucide-react';
-import { drawDailyCard, drawRandomCard, drawThreeCardSpread, getKstDateKey } from '../data/tarotDeck';
+import {
+  buildCardCommentary,
+  buildThreeSpreadCommentary,
+  drawDailyCard,
+  drawRandomCard,
+  drawThreeCardSpread,
+  getKstDateKey,
+} from '../data/tarotDeck';
 import type { BookmarkEntry, DrawnCard } from '../data/tarotTypes';
+import { TarotCardArt } from './TarotCardArt';
 
 const HERO_IMAGE = '/src/assets/images/yeobaek_hero_still_life_1798703129069.jpg';
 const CARD_BACK_IMAGE = '/src/assets/images/yeobaek_card_back_1798703129876.jpg';
@@ -44,10 +55,14 @@ export function SimulatorView({
   // /오늘의카드 state
   const [dailyType, setDailyType] = useState<'fixed' | 'random'>('fixed');
   const [dailyDrawn, setDailyDrawn] = useState<DrawnCard | null>(null);
+  const [dailyExpanded, setDailyExpanded] = useState(false);
+  const [dailyShowImage, setDailyShowImage] = useState(false);
 
   // /세장뽑기 state
   const [threeDrawn, setThreeDrawn] = useState<DrawnCard[] | null>(null);
   const [revealedCount, setRevealedCount] = useState<number>(0);
+  const [threeExpanded, setThreeExpanded] = useState(false);
+  const [threeShowImages, setThreeShowImages] = useState(false);
 
   // /책갈피 state
   const [bookmarkFilter, setBookmarkFilter] = useState<'all' | 'daily' | 'three'>('all');
@@ -68,10 +83,14 @@ export function SimulatorView({
 
   const handleDrawDaily = (mode: 'fixed' | 'random') => {
     setDailyType(mode);
+    setDailyExpanded(false);
+    setDailyShowImage(false);
     setDailyDrawn(mode === 'fixed' ? drawDailyCard('yeobaek-reader', todayKey) : drawRandomCard());
   };
 
   const handleDrawThree = () => {
+    setThreeExpanded(false);
+    setThreeShowImages(false);
     setThreeDrawn(drawThreeCardSpread());
     setRevealedCount(3);
   };
@@ -226,7 +245,7 @@ export function SimulatorView({
                     : 'bg-transparent text-[#44403C] border-[#D6CEBE] hover:bg-[#F3EFE8]'
                 }`}
               >
-                {embedPreview ? '에디토리얼 보기' : '디스코드 임베드 보기'}
+                {embedPreview ? '에디토리얼 보기' : '디스코드 V2 미리보기'}
               </button>
             )}
           </div>
@@ -302,6 +321,10 @@ export function SimulatorView({
                   modeLabel={dailyType === 'fixed' ? '오늘의 카드' : '한 장 뽑기'}
                   dateKey={todayKey}
                   embedPreview={embedPreview}
+                  expanded={dailyExpanded}
+                  showImage={dailyShowImage}
+                  onToggleExpand={() => setDailyExpanded((prev) => !prev)}
+                  onToggleImage={() => setDailyShowImage((prev) => !prev)}
                   onSave={() => openSaveModal('daily', [dailyDrawn])}
                 />
               )}
@@ -359,89 +382,235 @@ export function SimulatorView({
                 ))}
               </div>
             ) : embedPreview ? (
-              <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6 max-w-2xl">
-                <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
-                  <span className="font-semibold text-[#F2F3F5]">여백</span>
-                  <span>·</span>
-                  <span>APP</span>
-                  <span>·</span>
-                  <span>오늘 {todayKey}</span>
-                </div>
-                <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
-                  <div>
-                    <p className="text-sm font-semibold text-[#F2F3F5]">
-                      세 장 뽑기 — 지난날과 오늘, 그리고 내일
-                    </p>
-                    <p className="text-xs text-[#B5BAC1] mt-1">
-                      시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다.
-                    </p>
-                  </div>
-                  <div className="space-y-4">
-                    {threeDrawn.slice(0, revealedCount).map((item) => {
-                      const copy = item.isReversed ? item.card.reversed : item.card.upright;
-                      return (
-                        <div key={item.positionLabel} className="pt-3 border-t border-[#3F4147] space-y-1">
-                          <p className="text-xs font-semibold text-[#F2F3F5]">
-                            [{item.positionLabel}] {item.card.nameKr} · {item.isReversed ? '역방향' : '정방향'}
-                          </p>
-                          <p className="text-[11px] italic text-[#949BA4]">
-                            {copy.keywords.join(' · ')}
-                          </p>
-                          <p className="text-xs text-[#DBDEE1] leading-relaxed">{copy.quote}</p>
-                          <p className="text-xs text-[#B5BAC1]">
-                            <span className="font-medium text-[#F2F3F5]">질문:</span> {copy.question}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[11px] text-[#949BA4] pt-2">
-                    여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {todayKey}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {threeDrawn.slice(0, revealedCount).map((item) => {
-                  const copy = item.isReversed ? item.card.reversed : item.card.upright;
-                  return (
-                    <article
-                      key={item.positionLabel}
-                      className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 flex flex-col justify-between space-y-5"
-                    >
+              (() => {
+                const commentary = buildThreeSpreadCommentary(threeDrawn);
+                return (
+                  <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6 max-w-2xl">
+                    <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
+                      <span className="font-semibold text-[#F2F3F5]">여백</span>
+                      <span>·</span>
+                      <span>APP</span>
+                      <span>·</span>
+                      <span>Components V2</span>
+                    </div>
+                    <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
+                      <div>
+                        <p className="text-sm font-semibold text-[#F2F3F5]">
+                          세 장 뽑기 — 지난날과 오늘, 그리고 내일
+                        </p>
+                        <p className="text-xs text-[#949BA4] mt-1">
+                          시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다.
+                        </p>
+                      </div>
                       <div className="space-y-4">
-                        <div className="flex items-center justify-between text-xs text-[#6B655E]">
-                          <span className="font-medium text-[#1C1917]">{item.positionLabel}</span>
-                          <span>
-                            {item.card.numeral} ·{' '}
-                            <span className={item.isReversed ? 'text-[#78350F]' : 'text-[#14532D]'}>
-                              {item.isReversed ? '역방향' : '정방향'}
-                            </span>
-                          </span>
-                        </div>
+                        {threeDrawn.slice(0, revealedCount).map((item) => {
+                          const copy = item.isReversed ? item.card.reversed : item.card.upright;
+                          return (
+                            <div key={item.positionLabel} className="pt-3 border-t border-[#3F4147] space-y-1">
+                              <p className="text-xs font-semibold text-[#F2F3F5]">
+                                [{item.positionLabel}] {item.card.nameKr} · {item.isReversed ? '역방향' : '정방향'}
+                              </p>
+                              <p className="text-[11px] text-[#949BA4]">{copy.keywords.join(' · ')}</p>
+                              <p className="text-xs text-[#DBDEE1] leading-relaxed">{copy.quote}</p>
+                              <p className="text-xs text-[#B5BAC1]">질문: {copy.question}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
 
+                      {threeShowImages && (
+                        <div className="pt-4 border-t border-[#4E5058] grid grid-cols-3 gap-3">
+                          {threeDrawn.slice(0, revealedCount).map((item) => (
+                            <TarotCardArt
+                              key={`v2-img-${item.positionLabel}`}
+                              card={item.card}
+                              isReversed={item.isReversed}
+                              positionLabel={item.positionLabel}
+                              compact
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {threeExpanded && (
+                        <div className="pt-4 border-t border-[#4E5058] space-y-3 bg-[#1E1F22]/55 rounded p-4">
+                          <p className="text-xs font-semibold text-[#F2F3F5]">세 장 흐름 해설</p>
+                          <p className="text-xs text-[#DBDEE1] leading-relaxed">{commentary.overview}</p>
+                          <div className="space-y-2 pt-1">
+                            {commentary.items.map((row) => (
+                              <p key={row.position} className="text-xs text-[#B5BAC1] leading-relaxed">
+                                <span className="font-semibold text-[#F2F3F5]">
+                                  [{row.position}] {row.title}:
+                                </span>{' '}
+                                {row.detail}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setThreeExpanded((prev) => !prev)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                            threeExpanded
+                              ? 'bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF]'
+                              : 'bg-[#5865F2] hover:bg-[#4752C4] text-[#FFFFFF]'
+                          }`}
+                        >
+                          {threeExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                          {threeExpanded ? '해설 접기' : '세 장 해설 펼치기'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setThreeShowImages((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          {threeShowImages ? '카드 이미지 접기' : '카드 이미지 펼치기 (3장)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSaveModal('three', threeDrawn)}
+                          className="px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
+                        >
+                          세 장 책갈피 남기기
+                        </button>
+                      </div>
+
+                      <p className="text-[11px] text-[#949BA4] pt-1">
+                        여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {todayKey}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              (() => {
+                const commentary = buildThreeSpreadCommentary(threeDrawn);
+                return (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                      {threeDrawn.slice(0, revealedCount).map((item) => {
+                        const copy = item.isReversed ? item.card.reversed : item.card.upright;
+                        return (
+                          <article
+                            key={item.positionLabel}
+                            className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 flex flex-col justify-between space-y-5"
+                          >
+                            <div className="space-y-4">
+                              <div className="flex items-center justify-between text-xs text-[#6B655E]">
+                                <span className="font-medium text-[#1C1917]">{item.positionLabel}</span>
+                                <span>
+                                  {item.card.numeral} ·{' '}
+                                  <span className={item.isReversed ? 'text-[#78350F]' : 'text-[#14532D]'}>
+                                    {item.isReversed ? '역방향' : '정방향'}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div>
+                                <h3 className="font-serif-kr text-xl text-[#1C1917]">{item.card.nameKr}</h3>
+                                <p className="font-serif-latin italic text-sm text-[#6B655E]">
+                                  {item.card.nameEn}
+                                </p>
+                              </div>
+
+                              <p className="text-xs text-[#6B655E]">{copy.keywords.join(' · ')}</p>
+
+                              <blockquote className="font-serif-kr text-[15px] leading-[1.8] text-[#1C1917] py-4 border-y border-[#E5DFD5]">
+                                “{copy.quote}”
+                              </blockquote>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <p className="text-xs text-[#6B655E]">질문 하나</p>
+                              <p className="text-sm text-[#44403C] leading-relaxed">{copy.question}</p>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+
+                    {/* Collapsible Three-Card Images Gallery */}
+                    <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setThreeShowImages((prev) => !prev)}
+                        className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-[#F3EFE8]/60 transition-colors cursor-pointer"
+                      >
                         <div>
-                          <h3 className="font-serif-kr text-xl text-[#1C1917]">{item.card.nameKr}</h3>
-                          <p className="font-serif-latin italic text-sm text-[#6B655E]">
-                            {item.card.nameEn}
+                          <p className="text-xs text-[#6B655E]">Components V2 MediaGallery 접기·펼치기</p>
+                          <p className="font-serif-kr text-base text-[#1C1917] mt-0.5">
+                            {threeShowImages ? '나온 카드 이미지 접기 (3장)' : '나온 카드 이미지 펼치기 (3장)'}
                           </p>
                         </div>
+                        {threeShowImages ? (
+                          <ChevronUp className="w-4 h-4 text-[#6B655E]" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#6B655E]" />
+                        )}
+                      </button>
 
-                        <p className="text-xs text-[#6B655E]">{copy.keywords.join(' · ')}</p>
+                      {threeShowImages && (
+                        <div className="px-6 pb-6 pt-5 border-t border-[#E5DFD5] grid grid-cols-1 sm:grid-cols-3 gap-6 place-items-center bg-[#FBF9F5]">
+                          {threeDrawn.slice(0, revealedCount).map((item) => (
+                            <TarotCardArt
+                              key={`ed-img-${item.positionLabel}`}
+                              card={item.card}
+                              isReversed={item.isReversed}
+                              positionLabel={item.positionLabel}
+                              compact
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
-                        <blockquote className="font-serif-kr text-[15px] leading-[1.8] text-[#1C1917] py-4 border-y border-[#E5DFD5]">
-                          “{copy.quote}”
-                        </blockquote>
-                      </div>
+                    {/* Collapsible Three-Card Commentary Block */}
+                    <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setThreeExpanded((prev) => !prev)}
+                        className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-[#F3EFE8]/60 transition-colors cursor-pointer"
+                      >
+                        <div>
+                          <p className="text-xs text-[#6B655E]">Components V2 해설 접기·펼치기</p>
+                          <p className="font-serif-kr text-base text-[#1C1917] mt-0.5">
+                            {threeExpanded ? '세 장 흐름 해설 접기' : '세 장 흐름 해설 펼치기'}
+                          </p>
+                        </div>
+                        {threeExpanded ? (
+                          <ChevronUp className="w-4 h-4 text-[#6B655E]" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#6B655E]" />
+                        )}
+                      </button>
 
-                      <div className="space-y-1.5">
-                        <p className="text-xs text-[#6B655E]">질문 하나</p>
-                        <p className="text-sm text-[#44403C] leading-relaxed">{copy.question}</p>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                      {threeExpanded && (
+                        <div className="px-6 pb-6 pt-4 border-t border-[#E5DFD5] space-y-4 text-sm">
+                          <p className="text-[#1C1917] leading-[1.8]">{commentary.overview}</p>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-2">
+                            {commentary.items.map((row) => (
+                              <div key={row.position} className="space-y-1.5">
+                                <p className="text-xs font-medium text-[#14532D]">
+                                  {row.position} · {row.title}
+                                </p>
+                                <p className="text-xs text-[#44403C] leading-[1.75]">{row.detail}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
             )}
           </div>
         )}
@@ -799,6 +968,10 @@ interface SingleReadingCardProps {
   modeLabel: string;
   dateKey: string;
   embedPreview: boolean;
+  expanded: boolean;
+  showImage: boolean;
+  onToggleExpand: () => void;
+  onToggleImage: () => void;
   onSave: () => void;
 }
 
@@ -807,11 +980,16 @@ function SingleReadingCard({
   modeLabel,
   dateKey,
   embedPreview,
+  expanded,
+  showImage,
+  onToggleExpand,
+  onToggleImage,
   onSave,
 }: SingleReadingCardProps) {
   const { card, isReversed } = drawn;
   const copy = isReversed ? card.reversed : card.upright;
   const directionLabel = isReversed ? '역방향' : '정방향';
+  const commentary = buildCardCommentary(card, isReversed);
 
   if (embedPreview) {
     return (
@@ -821,41 +999,73 @@ function SingleReadingCard({
           <span>·</span>
           <span>APP</span>
           <span>·</span>
-          <span>{dateKey}</span>
+          <span>Components V2</span>
         </div>
         <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
           <div className="space-y-1">
             <p className="text-base font-semibold text-[#F2F3F5]">
               {card.numeral}. {card.nameKr} ({card.nameEn})
             </p>
-            <p className="text-xs text-[#B5BAC1]">
-              {card.arcanaLabel} · {directionLabel}
+            <p className="text-xs text-[#949BA4]">
+              {card.arcanaLabel} · {directionLabel} · {copy.keywords.join(' · ')}
             </p>
-            <p className="text-xs italic text-[#949BA4]">{copy.keywords.join(' · ')}</p>
           </div>
           <p className="text-sm text-[#F2F3F5] leading-relaxed bg-[#1E1F22]/70 rounded p-3">
             {copy.quote}
           </p>
-          <div className="space-y-1">
+          <div className="pt-3 border-t border-[#3F4147] space-y-1">
             <p className="text-xs font-semibold text-[#F2F3F5]">오늘의 질문 하나</p>
             <p className="text-xs text-[#DBDEE1]">{copy.question}</p>
           </div>
-          <div className="space-y-1">
-            <p className="text-xs font-semibold text-[#F2F3F5]">여백의 메모</p>
-            <p className="text-xs text-[#B5BAC1]">{copy.note}</p>
+
+          {showImage && (
+            <div className="pt-3 border-t border-[#4E5058] flex justify-center">
+              <TarotCardArt card={card} isReversed={isReversed} positionLabel="오늘의 문장" compact />
+            </div>
+          )}
+
+          {expanded && (
+            <div className="pt-3 border-t border-[#4E5058] space-y-2 bg-[#1E1F22]/55 rounded p-4">
+              <p className="text-xs font-semibold text-[#F2F3F5]">{commentary.headline}</p>
+              <p className="text-xs text-[#DBDEE1] leading-relaxed">{commentary.body}</p>
+              <p className="text-xs text-[#B5BAC1] leading-relaxed">{commentary.directionGuide}</p>
+              <p className="text-[11px] text-[#949BA4]">{commentary.closingTip}</p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                expanded
+                  ? 'bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF]'
+                  : 'bg-[#5865F2] hover:bg-[#4752C4] text-[#FFFFFF]'
+              }`}
+            >
+              {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              {expanded ? '해설 접기' : '해설 펼치기'}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleImage}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              {showImage ? '카드 이미지 접기' : '카드 이미지 펼치기'}
+            </button>
+            <button
+              type="button"
+              onClick={onSave}
+              className="px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
+            >
+              책갈피에 끼워 두기
+            </button>
           </div>
+
           <p className="text-[11px] text-[#949BA4]">
             여백 · {modeLabel} · {dateKey}
           </p>
-        </div>
-        <div className="mt-3">
-          <button
-            type="button"
-            onClick={onSave}
-            className="px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
-          >
-            책갈피에 끼워 두기
-          </button>
         </div>
       </div>
     );
@@ -888,27 +1098,54 @@ function SingleReadingCard({
         “{copy.quote}”
       </blockquote>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-sm">
-        <div className="space-y-1.5">
-          <p className="text-xs text-[#6B655E]">오늘의 질문 하나</p>
-          <p className="text-[#1C1917] leading-relaxed">{copy.question}</p>
-        </div>
-        <div className="space-y-1.5">
-          <p className="text-xs text-[#6B655E]">여백의 메모</p>
-          <p className="text-[#44403C] leading-relaxed">{copy.note}</p>
-        </div>
+      <div className="space-y-1.5 text-sm">
+        <p className="text-xs text-[#6B655E]">오늘의 질문 하나</p>
+        <p className="text-[#1C1917] leading-relaxed">{copy.question}</p>
       </div>
+
+      {showImage && (
+        <div className="pt-5 border-t border-[#E5DFD5] flex justify-center bg-[#FBF9F5] rounded-md p-6">
+          <TarotCardArt card={card} isReversed={isReversed} positionLabel="오늘의 문장" />
+        </div>
+      )}
+
+      {expanded && (
+        <div className="pt-5 border-t border-[#E5DFD5] space-y-3 text-sm bg-[#FBF9F5] rounded-md p-5">
+          <p className="text-xs font-medium text-[#14532D]">{commentary.headline}</p>
+          <p className="text-[#1C1917] leading-[1.8]">{commentary.body}</p>
+          <p className="text-[#44403C] leading-[1.8]">{commentary.directionGuide}</p>
+          <p className="text-xs text-[#6B655E] pt-1">{commentary.closingTip}</p>
+        </div>
+      )}
 
       <div className="pt-4 border-t border-[#E5DFD5] flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-[#6B655E] font-mono-code">{dateKey} KST</span>
-        <button
-          type="button"
-          onClick={onSave}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Bookmark className="w-3.5 h-3.5" />
-          책갈피에 끼워 두기
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#14532D] text-[#FBF9F5] rounded-md hover:bg-[#0F3E21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {expanded ? '해설 접기' : '해설 펼치기'}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleImage}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            {showImage ? '카드 이미지 접기' : '카드 이미지 펼치기'}
+          </button>
+          <button
+            type="button"
+            onClick={onSave}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            책갈피에 끼워 두기
+          </button>
+        </div>
       </div>
     </article>
   );
