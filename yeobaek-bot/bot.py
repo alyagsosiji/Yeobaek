@@ -2,7 +2,7 @@
 여백 (Yeobaek) — 문학 타로 디스코드 봇
 오늘의 문장 사이에 조용히 끼워 두는 타로 카드, 여백입니다.
 
-- 슬래시 명령어: /오늘의카드, /세장뽑기, /책갈피
+- 슬래시 명령어: /오늘의카드, /세장뽑기, /책갈피, /도움말
 - 봇주 전용 명령어: !버전, !여백 (GitHub 수동 동기화 & 안전 재시작)
 - 기존 .env 파일의 DISCORD_TOKEN 을 그대로 읽어 동작합니다.
 """
@@ -485,7 +485,7 @@ if HAS_COMPONENTS_V2:
             await self._handler(interaction)
 
     class SingleCardCollapsibleV2View(discord.ui.LayoutView):
-        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /오늘의카드 뷰"""
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /오늘의카드 뷰 (카드 뒤집기 체험)"""
 
         def __init__(
             self,
@@ -512,31 +512,41 @@ if HAS_COMPONENTS_V2:
             direction_label = "역방향" if is_reversed else "정방향"
             keywords = " · ".join(orientation["keywords"])
 
-            collapsible_items: list[dict[str, Any]] = []
+            # 카드를 직접 뒤집기 전에는 카드 이름과 방향을 스포일러하지 않고 접기 안에 담아 둡니다.
+            card_reveal_components: list[dict[str, Any]] = [
+                {
+                    "type": 10,
+                    "content": (
+                        f"### {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
+                        f"-# {card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
+                        f"> {orientation['quote']}\n\n"
+                        f"**오늘의 질문 하나**\n{orientation['question']}"
+                    ),
+                }
+            ]
             if image_filename:
-                collapsible_items.append(
-                    build_collapsible_item(
-                        label=f"카드 이미지 · {card['nameKr']} ({direction_label})",
-                        description="눌러서 나온 타로 카드의 활판 이미지를 펼쳐 봅니다.",
-                        expanded=False,
-                        components=[
+                card_reveal_components.append(
+                    {
+                        "type": 12,
+                        "items": [
                             {
-                                "type": 12,
-                                "items": [
-                                    {
-                                        "media": {"url": f"attachment://{image_filename}"},
-                                        "description": f"{card['nameKr']} ({direction_label})",
-                                    }
-                                ],
+                                "media": {"url": f"attachment://{image_filename}"},
+                                "description": f"{card['nameKr']} ({direction_label})",
                             }
                         ],
-                    )
+                    }
                 )
 
-            collapsible_items.append(
+            collapsible_items: list[dict[str, Any]] = [
                 build_collapsible_item(
-                    label=f"카드 해설 · {card['nameKr']} ({direction_label})",
-                    description="오늘의 문장과 키워드가 전하는 조용한 해설을 펼쳐 봅니다.",
+                    label="오늘의 카드 뒤집어 펼치기",
+                    description="눌러서 뽑힌 카드의 이름, 문장, 질문과 이미지를 펼쳐 봅니다.",
+                    expanded=False,
+                    components=card_reveal_components,
+                ),
+                build_collapsible_item(
+                    label="카드 해설 펼쳐 보기",
+                    description="카드를 뒤집은 뒤, 문장과 키워드가 전하는 조용한 해설을 읽어 보세요.",
                     expanded=False,
                     components=[
                         {
@@ -544,8 +554,8 @@ if HAS_COMPONENTS_V2:
                             "content": build_card_commentary(card, is_reversed),
                         }
                     ],
-                )
-            )
+                ),
+            ]
             self._collapsible_payload = build_collapsible_component(collapsible_items)
 
             save_btn = ActionButton(
@@ -558,15 +568,13 @@ if HAS_COMPONENTS_V2:
 
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
-                    f"-# {card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
-                    f"> {orientation['quote']}"
+                    f"### 오늘의 카드 한 장을 책상 위에 내려두었습니다\n"
+                    f"-# 여백 · {mode_label} · {get_kst_date_key()}\n\n"
+                    "> 잠시 숨을 고른 뒤, 아래 접힌 카드를 눌러 조용히 뒤집어 보세요."
                 ),
-                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-                discord.ui.TextDisplay(f"**오늘의 질문 하나**\n{orientation['question']}"),
                 row,
-                discord.ui.TextDisplay(f"-# 여백 · {mode_label} · {get_kst_date_key()}"),
-                accent_colour=COLOR_REVERSED if is_reversed else COLOR_UPRIGHT,
+                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
+                accent_colour=COLOR_PAPER,
             )
             self.add_item(container)
 
@@ -607,7 +615,7 @@ if HAS_COMPONENTS_V2:
             await interaction.response.send_modal(modal)
 
     class ThreeCardsCollapsibleV2View(discord.ui.LayoutView):
-        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /세장뽑기 뷰"""
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /세장뽑기 뷰 (한 장씩 뒤집기 체험)"""
 
         def __init__(
             self,
@@ -626,33 +634,58 @@ if HAS_COMPONENTS_V2:
             self.image_filenames = image_filenames or []
             self.collapsible_placement = collapsible_placement
 
+            order_labels = ["첫 번째 카드", "두 번째 카드", "세 번째 카드"]
+            position_descs = {
+                "지난날": "지금의 마음을 만든 지난날의 카드를 천천히 뒤집어 봅니다.",
+                "오늘": "지금 이 순간 가장 또렷한 오늘의 카드를 펼쳐 봅니다.",
+                "내일": "서서히 열릴 내일의 페이지를 조용히 뒤집어 봅니다.",
+            }
+
             collapsible_items: list[dict[str, Any]] = []
-            if self.image_filenames:
-                for (position, card, is_reversed), fname in zip(drawn, self.image_filenames):
-                    direction_label = "역방향" if is_reversed else "정방향"
-                    collapsible_items.append(
-                        build_collapsible_item(
-                            label=f"[{position}] {card['nameKr']} ({direction_label}) 카드 이미지",
-                            description=f"눌러서 {position} 자리에 놓인 타로 카드 이미지를 펼쳐 봅니다.",
-                            expanded=False,
-                            components=[
+            for idx, (position, card, is_reversed) in enumerate(drawn):
+                orientation = card["reversed"] if is_reversed else card["upright"]
+                direction_label = "역방향" if is_reversed else "정방향"
+                kw = " · ".join(orientation["keywords"])
+                order_prefix = order_labels[idx] if idx < len(order_labels) else f"{idx + 1}번째 카드"
+
+                card_components: list[dict[str, Any]] = [
+                    {
+                        "type": 10,
+                        "content": (
+                            f"### [{position}] {card['numeral']}. {card['nameKr']} ({card['nameEn']})\n"
+                            f"-# {card['arcanaLabel']} · {direction_label} · {kw}\n\n"
+                            f"> {orientation['quote']}\n\n"
+                            f"**질문 하나**\n{orientation['question']}"
+                        ),
+                    }
+                ]
+                if idx < len(self.image_filenames):
+                    fname = self.image_filenames[idx]
+                    card_components.append(
+                        {
+                            "type": 12,
+                            "items": [
                                 {
-                                    "type": 12,
-                                    "items": [
-                                        {
-                                            "media": {"url": f"attachment://{fname}"},
-                                            "description": f"[{position}] {card['nameKr']} ({direction_label})",
-                                        }
-                                    ],
+                                    "media": {"url": f"attachment://{fname}"},
+                                    "description": f"[{position}] {card['nameKr']} ({direction_label})",
                                 }
                             ],
-                        )
+                        }
                     )
+
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label=f"{order_prefix} · {position} 뒤집기",
+                        description=position_descs.get(position, f"{position} 자리에 놓인 카드를 펼쳐 봅니다."),
+                        expanded=False,
+                        components=card_components,
+                    )
+                )
 
             collapsible_items.append(
                 build_collapsible_item(
                     label="세 장 흐름 해설 펼쳐 보기",
-                    description="지난날·오늘·내일의 흐름과 각 카드 해설을 함께 읽어 봅니다.",
+                    description="세 장을 모두 뒤집은 뒤, 시간의 연결과 해설을 함께 읽어 보세요.",
                     expanded=False,
                     components=[
                         {
@@ -664,26 +697,6 @@ if HAS_COMPONENTS_V2:
             )
             self._collapsible_payload = build_collapsible_component(collapsible_items)
 
-            items: list[Any] = [
-                discord.ui.TextDisplay(
-                    "### 세 장 뽑기 — 지난날과 오늘, 그리고 내일\n"
-                    "-# 시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다."
-                ),
-            ]
-            for position, card, is_reversed in drawn:
-                orientation = card["reversed"] if is_reversed else card["upright"]
-                direction_label = "역방향" if is_reversed else "정방향"
-                kw = " · ".join(orientation["keywords"])
-                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-                items.append(
-                    discord.ui.TextDisplay(
-                        f"**[{position}] {card['nameKr']} · {direction_label}**\n"
-                        f"-# {kw}\n"
-                        f"> {orientation['quote']}\n"
-                        f"질문: {orientation['question']}"
-                    )
-                )
-
             save_btn = ActionButton(
                 label="세 장 책갈피 남기기",
                 style=discord.ButtonStyle.secondary,
@@ -692,15 +705,16 @@ if HAS_COMPONENTS_V2:
             row = discord.ui.ActionRow()
             row.add_item(save_btn)
 
-            items.extend(
-                [
-                    row,
-                    discord.ui.TextDisplay(
-                        f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
-                    ),
-                ]
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### 세 장의 카드를 책상 위에 나란히 내려두었습니다\n"
+                    f"-# 여백 · 지난날 · 오늘 · 내일 · {get_kst_date_key()}\n\n"
+                    "> 지난날부터 오늘, 그리고 내일까지 — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요."
+                ),
+                row,
+                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
+                accent_colour=COLOR_PAPER,
             )
-            container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
             self.add_item(container)
 
         def to_components(self) -> list[dict[str, Any]]:
@@ -739,8 +753,154 @@ if HAS_COMPONENTS_V2:
             )
             await interaction.response.send_modal(modal)
 
+    class HelpCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /도움말 뷰"""
+
+        def __init__(
+            self,
+            deck_count: int,
+            is_owner: bool = False,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=300)
+            self.collapsible_placement = collapsible_placement
+
+            collapsible_items: list[dict[str, Any]] = [
+                build_collapsible_item(
+                    label="카드 뒤집어 펼치기 · 해설 사용법",
+                    description="처음에는 카드가 덮여 있으며, 접기 항목을 눌러 직접 뒤집어 확인합니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                "• `/오늘의카드` 를 실행하면 카드가 덮인 채로 놓입니다. **오늘의 카드 뒤집어 펼치기**를 누르면 카드 이름, 문장, 질문과 활판 이미지가 한 번에 열립니다.\n"
+                                "• `/세장뽑기` 에서는 **지난날 → 오늘 → 내일** 카드를 한 장씩 직접 뒤집어 본 뒤, 맨 아래 **세 장 흐름 해설**을 펼쳐 읽을 수 있습니다.\n"
+                                "• 역방향 카드가 나오면 일러스트가 180° 뒤집혀 표시됩니다."
+                            ),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label="책갈피 저장 및 한 줄 기록 방법",
+                    description="마음에 남은 문장을 개인 책갈피에 끼워 두고 언제든 다시 읽습니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                "• 카드를 뽑은 뒤 **책갈피에 끼워 두기** 버튼을 누르면 짧은 한 줄 메모와 함께 저장됩니다.\n"
+                                "• `/책갈피` 명령어는 본인에게만 보이는 비공개 메시지로 열리며, 이전·다음 넘기기, 한 줄 수정, 삭제를 지원합니다."
+                            ),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label=f"78장 문학 타로 덱 구성 안내 (총 {deck_count}장)",
+                    description="메이저 22장 + 마이너 56장의 정·역방향 문학 글귀가 내장되어 있습니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                "• **메이저 아르카나 (22장)**: 삶의 큰 국면과 마음의 태도를 비춥니다.\n"
+                                "• **마이너 아르카나 (56장)**: 완드(불) · 컵(물) · 소드(바람) · 펜타클(대지) 각 14장으로 이루어져 있습니다.\n"
+                                "• 모든 카드에 정방향·역방향 문학 글귀, 키워드, 오늘의 질문 하나가 개별 수록되어 있습니다."
+                            ),
+                        }
+                    ],
+                ),
+            ]
+
+            if is_owner:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label="봇주 전용 관리 명령어 (!버전 · !여백)",
+                        description="GitHub 동기화 상태 확인 및 수동 업데이트 명령어 안내입니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 10,
+                                "content": (
+                                    "• `!버전`: 현재 반영 버전, GitHub 동기화 여부, 미반영 커밋, 가동 시간을 확인합니다.\n"
+                                    "• `!여백`: GitHub 최신 코드를 `git pull --ff-only` 로 반영하고 패키지를 동기화한 뒤 안전하게 재시작합니다."
+                                ),
+                            }
+                        ],
+                    )
+                )
+
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    "### 여백 (Yeobaek) — 이용 안내\n"
+                    "-# 오늘의 문장 사이에 조용히 끼워 두는 문학 타로 카드, 여백입니다.\n\n"
+                    "> 거창한 예언 대신 지금 마음을 닮은 짧은 글귀와 질문 하나를 건넵니다."
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    "**슬래시 명령어**\n"
+                    "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
+                    "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
+                    "• `/책갈피` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
+                    "• `/도움말` — 명령어와 이용 안내 다시 보기"
+                ),
+                discord.ui.TextDisplay(f"-# 여백 · {deck_count}장 문학 타로 덱 · {get_kst_date_key()}"),
+                accent_colour=COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            if self.collapsible_placement == "inside_container":
+                result = [dict(comp) for comp in base_payload]
+                for comp in result:
+                    if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                        children = list(comp["components"])
+                        insert_idx = max(0, len(children) - 1)  # 하단 푸터 바로 위에 삽입
+                        children.insert(insert_idx, self._collapsible_payload)
+                        children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                        comp["components"] = children
+                        return result
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement="top_level",
+            )
+
+    class HelpFallbackV2View(discord.ui.LayoutView):
+        """Collapsible 미지원 환경 폴백용 /도움말 V2 뷰"""
+
+        def __init__(self, deck_count: int, is_owner: bool = False) -> None:
+            super().__init__(timeout=300)
+            owner_line = (
+                "\n\n**봇주 전용 명령어**\n• `!버전` — GitHub 동기화 및 버전 목록 확인\n• `!여백` — GitHub 최신 버전 수동 반영 및 재시작"
+                if is_owner
+                else ""
+            )
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    "### 여백 (Yeobaek) — 이용 안내\n"
+                    "-# 오늘의 문장 사이에 조용히 끼워 두는 문학 타로 카드, 여백입니다.\n\n"
+                    "> 거창한 예언 대신 지금 마음을 닮은 짧은 글귀와 질문 하나를 건넵니다."
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    "**슬래시 명령어**\n"
+                    "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
+                    "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
+                    "• `/책갈피` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
+                    "• `/도움말` — 명령어와 이용 안내 다시 보기"
+                    f"{owner_line}"
+                ),
+                discord.ui.TextDisplay(f"-# 여백 · {deck_count}장 문학 타로 덱 · {get_kst_date_key()}"),
+                accent_colour=COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
     class SingleCardV2View(discord.ui.LayoutView):
-        """Collapsible 미지원 클라이언트/API 폴백용 버튼 접기 V2 뷰"""
+        """Collapsible 미지원 클라이언트/API 폴백용 버튼 뒤집기 V2 뷰"""
 
         def __init__(
             self,
@@ -758,14 +918,14 @@ if HAS_COMPONENTS_V2:
             self.is_reversed = is_reversed
             self.mode_label = mode_label
             self.cards_payload = cards_payload
+            self.flipped = False
             self.expanded = False
-            self.show_image = False
             self.image_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
             self._cached_png: bytes | None = None
             self._render()
 
         def _build_attachments_sync(self) -> list[discord.File]:
-            if not self.show_image:
+            if not self.flipped or not HAS_PIL:
                 return []
             if self._cached_png is None:
                 self._cached_png = render_card_png_bytes(
@@ -781,59 +941,80 @@ if HAS_COMPONENTS_V2:
             direction_label = "역방향" if self.is_reversed else "정방향"
             keywords = " · ".join(orientation["keywords"])
 
-            toggle_commentary_btn = ActionButton(
-                label="해설 접기" if self.expanded else "해설 펼치기",
-                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
-                handler=self._on_toggle_commentary,
-            )
-            toggle_image_btn = ActionButton(
-                label="카드 이미지 접기" if self.show_image else "카드 이미지 펼치기",
-                style=discord.ButtonStyle.secondary,
-                handler=self._on_toggle_image,
-            )
-            save_btn = ActionButton(
-                label="책갈피에 끼워 두기",
-                style=discord.ButtonStyle.secondary,
-                handler=self._on_save,
-            )
+            items: list[Any] = []
+            row = discord.ui.ActionRow()
 
-            items: list[Any] = [
-                discord.ui.TextDisplay(
-                    f"### {self.card['numeral']}. {self.card['nameKr']} ({self.card['nameEn']})\n"
-                    f"-# {self.card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
-                    f"> {orientation['quote']}"
-                ),
-                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-                discord.ui.TextDisplay(
-                    f"**오늘의 질문 하나**\n{orientation['question']}"
-                ),
-            ]
-
-            if self.show_image:
+            if not self.flipped:
+                items.append(
+                    discord.ui.TextDisplay(
+                        f"### 오늘의 카드 한 장을 책상 위에 내려두었습니다\n"
+                        f"-# 여백 · {self.mode_label} · {get_kst_date_key()}\n\n"
+                        "> 잠시 숨을 고른 뒤, 아래 버튼을 눌러 카드를 조용히 뒤집어 보세요."
+                    )
+                )
+                row.add_item(
+                    ActionButton(
+                        label="오늘의 카드 뒤집어 펼치기",
+                        style=discord.ButtonStyle.primary,
+                        handler=self._on_toggle_flip,
+                    )
+                )
+                accent = COLOR_PAPER
+            else:
                 items.extend(
                     [
+                        discord.ui.TextDisplay(
+                            f"### {self.card['numeral']}. {self.card['nameKr']} ({self.card['nameEn']})\n"
+                            f"-# {self.card['arcanaLabel']} · {direction_label} · {keywords}\n\n"
+                            f"> {orientation['quote']}"
+                        ),
                         discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-                        discord.ui.MediaGallery(
-                            discord.MediaGalleryItem(
-                                f"attachment://{self.image_filename}",
-                                description=f"{self.card['nameKr']} ({direction_label})",
-                            )
+                        discord.ui.TextDisplay(
+                            f"**오늘의 질문 하나**\n{orientation['question']}"
                         ),
                     ]
                 )
-
-            if self.expanded:
-                items.extend(
-                    [
-                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-                        discord.ui.TextDisplay(build_card_commentary(self.card, self.is_reversed)),
-                    ]
+                if HAS_PIL:
+                    items.extend(
+                        [
+                            discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                            discord.ui.MediaGallery(
+                                discord.MediaGalleryItem(
+                                    f"attachment://{self.image_filename}",
+                                    description=f"{self.card['nameKr']} ({direction_label})",
+                                )
+                            ),
+                        ]
+                    )
+                if self.expanded:
+                    items.extend(
+                        [
+                            discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                            discord.ui.TextDisplay(build_card_commentary(self.card, self.is_reversed)),
+                        ]
+                    )
+                row.add_item(
+                    ActionButton(
+                        label="해설 접기" if self.expanded else "카드 해설 펼치기",
+                        style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+                        handler=self._on_toggle_commentary,
+                    )
                 )
-
-            row = discord.ui.ActionRow()
-            row.add_item(toggle_commentary_btn)
-            row.add_item(toggle_image_btn)
-            row.add_item(save_btn)
+                row.add_item(
+                    ActionButton(
+                        label="카드 덮기",
+                        style=discord.ButtonStyle.secondary,
+                        handler=self._on_toggle_flip,
+                    )
+                )
+                row.add_item(
+                    ActionButton(
+                        label="책갈피에 끼워 두기",
+                        style=discord.ButtonStyle.secondary,
+                        handler=self._on_save,
+                    )
+                )
+                accent = COLOR_REVERSED if self.is_reversed else COLOR_UPRIGHT
 
             items.extend(
                 [
@@ -842,10 +1023,7 @@ if HAS_COMPONENTS_V2:
                 ]
             )
 
-            container = discord.ui.Container(
-                *items,
-                accent_colour=COLOR_REVERSED if self.is_reversed else COLOR_UPRIGHT,
-            )
+            container = discord.ui.Container(*items, accent_colour=accent)
             self.add_item(container)
 
         async def on_error(
@@ -861,22 +1039,18 @@ if HAS_COMPONENTS_V2:
                 f"카드를 갱신하는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
             )
 
-        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+        async def _on_toggle_flip(self, interaction: discord.Interaction) -> None:
             await interaction.response.defer()
-            self.expanded = not self.expanded
+            self.flipped = not self.flipped
+            if not self.flipped:
+                self.expanded = False
             files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
             await interaction.edit_original_response(view=self, attachments=files)
 
-        async def _on_toggle_image(self, interaction: discord.Interaction) -> None:
-            if not self.show_image and not HAS_PIL:
-                await interaction.response.send_message(
-                    "카드 이미지 렌더링 패키지(Pillow)가 아직 설치되지 않았습니다. 봇주가 `!여백` 또는 `.venv/bin/pip install --upgrade -r requirements.txt` 를 실행해 주세요.",
-                    ephemeral=True,
-                )
-                return
+        async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
             await interaction.response.defer()
-            self.show_image = not self.show_image
+            self.expanded = not self.expanded
             files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
             await interaction.edit_original_response(view=self, attachments=files)
@@ -897,7 +1071,7 @@ if HAS_COMPONENTS_V2:
             await interaction.response.send_modal(modal)
 
     class ThreeCardsV2View(discord.ui.LayoutView):
-        """Discord Components V2 기반 /세장뽑기 뷰 (하단 해설 + 3장 카드 이미지 접기/펼치기)"""
+        """Collapsible 미지원 클라이언트/API 폴백용 한 장씩 뒤집기 V2 뷰"""
 
         def __init__(
             self,
@@ -911,8 +1085,8 @@ if HAS_COMPONENTS_V2:
             self.author_id = author_id
             self.drawn = drawn
             self.cards_payload = cards_payload
+            self.revealed = [False, False, False]
             self.expanded = False
-            self.show_images = False
             self.image_filenames = [
                 f"{idx + 1}_{card['code']}_{'rev' if rev else 'up'}.png"
                 for idx, (_, card, rev) in enumerate(drawn)
@@ -921,10 +1095,12 @@ if HAS_COMPONENTS_V2:
             self._render()
 
         def _build_attachments_sync(self) -> list[discord.File]:
-            if not self.show_images:
+            if not HAS_PIL or not any(self.revealed):
                 return []
             files: list[discord.File] = []
-            for (position, card, is_reversed), fname in zip(self.drawn, self.image_filenames):
+            for idx, ((position, card, is_reversed), fname) in enumerate(zip(self.drawn, self.image_filenames)):
+                if not self.revealed[idx]:
+                    continue
                 if fname not in self._cached_pngs:
                     self._cached_pngs[fname] = render_card_png_bytes(
                         card,
@@ -936,52 +1112,46 @@ if HAS_COMPONENTS_V2:
 
         def _render(self) -> None:
             self.clear_items()
-
-            toggle_commentary_btn = ActionButton(
-                label="해설 접기" if self.expanded else "세 장 해설 펼치기",
-                style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
-                handler=self._on_toggle_commentary,
-            )
-            toggle_images_btn = ActionButton(
-                label="카드 이미지 접기" if self.show_images else "카드 이미지 펼치기 (3장)",
-                style=discord.ButtonStyle.secondary,
-                handler=self._on_toggle_images,
-            )
-            save_btn = ActionButton(
-                label="세 장 책갈피 남기기",
-                style=discord.ButtonStyle.secondary,
-                handler=self._on_save,
-            )
+            revealed_count = sum(1 for r in self.revealed if r)
 
             items: list[Any] = [
                 discord.ui.TextDisplay(
-                    "### 세 장 뽑기 — 지난날과 오늘, 그리고 내일\n"
-                    "-# 시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다."
+                    f"### 세 장의 카드를 책상 위에 나란히 내려두었습니다 ({revealed_count}/3)\n"
+                    "-# 아래 버튼을 눌러 지난날 · 오늘 · 내일 카드를 한 장씩 뒤집어 보세요."
                 ),
             ]
 
-            for position, card, is_reversed in self.drawn:
-                orientation = card["reversed"] if is_reversed else card["upright"]
-                direction_label = "역방향" if is_reversed else "정방향"
-                kw = " · ".join(orientation["keywords"])
+            gallery_items: list[Any] = []
+            for idx, ((position, card, is_reversed), fname) in enumerate(zip(self.drawn, self.image_filenames)):
                 items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-                items.append(
-                    discord.ui.TextDisplay(
-                        f"**[{position}] {card['nameKr']} · {direction_label}**\n"
-                        f"-# {kw}\n"
-                        f"> {orientation['quote']}\n"
-                        f"질문: {orientation['question']}"
+                if not self.revealed[idx]:
+                    items.append(
+                        discord.ui.TextDisplay(
+                            f"**[{position}] 아직 덮여 있는 카드**\n"
+                            "-# 아래 버튼을 눌러 조용히 뒤집어 보세요."
+                        )
                     )
-                )
+                else:
+                    orientation = card["reversed"] if is_reversed else card["upright"]
+                    direction_label = "역방향" if is_reversed else "정방향"
+                    kw = " · ".join(orientation["keywords"])
+                    items.append(
+                        discord.ui.TextDisplay(
+                            f"**[{position}] {card['nameKr']} · {direction_label}**\n"
+                            f"-# {kw}\n"
+                            f"> {orientation['quote']}\n"
+                            f"질문: {orientation['question']}"
+                        )
+                    )
+                    if HAS_PIL:
+                        gallery_items.append(
+                            discord.MediaGalleryItem(
+                                f"attachment://{fname}",
+                                description=f"[{position}] {card['nameKr']} ({direction_label})",
+                            )
+                        )
 
-            if self.show_images:
-                gallery_items = [
-                    discord.MediaGalleryItem(
-                        f"attachment://{fname}",
-                        description=f"[{pos}] {card['nameKr']} ({'역방향' if rev else '정방향'})",
-                    )
-                    for (pos, card, rev), fname in zip(self.drawn, self.image_filenames)
-                ]
+            if gallery_items:
                 items.extend(
                     [
                         discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
@@ -989,7 +1159,7 @@ if HAS_COMPONENTS_V2:
                     ]
                 )
 
-            if self.expanded:
+            if self.expanded and revealed_count > 0:
                 items.extend(
                     [
                         discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.large),
@@ -997,14 +1167,38 @@ if HAS_COMPONENTS_V2:
                     ]
                 )
 
-            row = discord.ui.ActionRow()
-            row.add_item(toggle_commentary_btn)
-            row.add_item(toggle_images_btn)
-            row.add_item(save_btn)
+            flip_row = discord.ui.ActionRow()
+            for idx, (position, _, _) in enumerate(self.drawn):
+                is_open = self.revealed[idx]
+                flip_row.add_item(
+                    ActionButton(
+                        label=f"{position} 덮기" if is_open else f"{position} 뒤집기",
+                        style=discord.ButtonStyle.secondary if is_open else discord.ButtonStyle.primary,
+                        handler=self._make_flip_handler(idx),
+                    )
+                )
+
+            action_row = discord.ui.ActionRow()
+            if revealed_count > 0:
+                action_row.add_item(
+                    ActionButton(
+                        label="해설 접기" if self.expanded else "세 장 해설 펼치기",
+                        style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+                        handler=self._on_toggle_commentary,
+                    )
+                )
+            action_row.add_item(
+                ActionButton(
+                    label="세 장 책갈피 남기기",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_save,
+                )
+            )
 
             items.extend(
                 [
-                    row,
+                    flip_row,
+                    action_row,
                     discord.ui.TextDisplay(
                         f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
                     ),
@@ -1013,6 +1207,16 @@ if HAS_COMPONENTS_V2:
 
             container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
             self.add_item(container)
+
+        def _make_flip_handler(self, idx: int) -> Any:
+            async def _handler(interaction: discord.Interaction) -> None:
+                await interaction.response.defer()
+                self.revealed[idx] = not self.revealed[idx]
+                files = await asyncio.to_thread(self._build_attachments_sync)
+                self._render()
+                await interaction.edit_original_response(view=self, attachments=files)
+
+            return _handler
 
         async def on_error(
             self,
@@ -1030,19 +1234,6 @@ if HAS_COMPONENTS_V2:
         async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
             await interaction.response.defer()
             self.expanded = not self.expanded
-            files = await asyncio.to_thread(self._build_attachments_sync)
-            self._render()
-            await interaction.edit_original_response(view=self, attachments=files)
-
-        async def _on_toggle_images(self, interaction: discord.Interaction) -> None:
-            if not self.show_images and not HAS_PIL:
-                await interaction.response.send_message(
-                    "카드 이미지 렌더링 패키지(Pillow)가 아직 설치되지 않았습니다. 봇주가 `!여백` 또는 `.venv/bin/pip install --upgrade -r requirements.txt` 를 실행해 주세요.",
-                    ephemeral=True,
-                )
-                return
-            await interaction.response.defer()
-            self.show_images = not self.show_images
             files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
             await interaction.edit_original_response(view=self, attachments=files)
@@ -1292,6 +1483,8 @@ async def _send_collapsible_v2_message(
     make_collapsible_view: Any,
     raw_files: list[tuple[str, bytes]],
     make_button_fallback_view: Any,
+    *,
+    ephemeral: bool = False,
 ) -> None:
     def _fresh_files() -> list[discord.File]:
         return [discord.File(io.BytesIO(raw), filename=fname) for fname, raw in raw_files]
@@ -1301,16 +1494,16 @@ async def _send_collapsible_v2_message(
         try:
             files = _fresh_files()
             if files:
-                await interaction.followup.send(view=view, files=files)
+                await interaction.followup.send(view=view, files=files, ephemeral=ephemeral)
             else:
-                await interaction.followup.send(view=view)
+                await interaction.followup.send(view=view, ephemeral=ephemeral)
             return
         except discord.HTTPException as exc:
             print(f"[여백] Components V2 Collapsible(type=24, {placement}) 전송 실패: {exc}")
 
-    # Discord 서버/계정에서 type=24 프리뷰 컴포넌트를 거부할 경우 버튼형 V2 뷰로 자동 폴백
+    # Discord 서버/계정에서 type=24 프리뷰 컴포넌트를 거부할 경우 폴백 V2 뷰로 안전 전송
     fallback_view = make_button_fallback_view()
-    await interaction.followup.send(view=fallback_view)
+    await interaction.followup.send(view=fallback_view, ephemeral=ephemeral)
 
 
 @bot.tree.command(name="오늘의카드", description="하루 한 장, 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
@@ -1494,6 +1687,70 @@ async def slash_bookmarks(
         spread_filter=spread_filter,
     )
     await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
+
+
+def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
+    embed = discord.Embed(
+        title="여백 (Yeobaek) — 이용 안내",
+        description=(
+            "오늘의 문장 사이에 조용히 끼워 두는 문학 타로 카드, 여백입니다.\n"
+            "> 거창한 예언 대신 지금 마음을 닮은 짧은 글귀와 질문 하나를 건넵니다."
+        ),
+        color=COLOR_UPRIGHT,
+    )
+    embed.add_field(
+        name="슬래시 명령어",
+        value=(
+            "• `/오늘의카드` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\n"
+            "• `/세장뽑기` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\n"
+            "• `/책갈피` — 저장해 둔 카드와 한 줄 기록 열람 · 수정 · 삭제\n"
+            "• `/도움말` — 명령어와 이용 안내 다시 보기"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="이용 팁",
+        value=(
+            "• 카드 아래 접기 영역에서 **나온 카드 이미지**와 **해설**을 펼쳐 볼 수 있습니다.\n"
+            "• 마음에 남는 문장은 **책갈피에 끼워 두기** 버튼으로 한 줄 기록과 함께 보관하세요."
+        ),
+        inline=False,
+    )
+    if is_owner:
+        embed.add_field(
+            name="봇주 전용 관리 명령어",
+            value=(
+                "• `!버전` — GitHub 동기화 상태와 반영된 버전 목록 확인\n"
+                "• `!여백` — GitHub 최신 버전 수동 반영 및 안전 재시작"
+            ),
+            inline=False,
+        )
+    embed.set_footer(text=f"여백 · 총 {deck_count}장 문학 타로 덱 · {get_kst_date_key()}")
+    return embed
+
+
+@bot.tree.command(name="도움말", description="여백 타로 봇의 명령어와 이용 방법을 조용히 안내합니다.")
+async def slash_help(interaction: discord.Interaction) -> None:
+    is_owner = await bot.check_is_bot_owner(interaction.user)
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer(ephemeral=True)
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: HelpCollapsibleV2View(
+                deck_count=len(bot.deck),
+                is_owner=is_owner,
+                collapsible_placement=placement,
+            ),
+            raw_files=[],
+            make_button_fallback_view=lambda: HelpFallbackV2View(
+                deck_count=len(bot.deck),
+                is_owner=is_owner,
+            ),
+            ephemeral=True,
+        )
+    else:
+        embed = build_help_embed(deck_count=len(bot.deck), is_owner=is_owner)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 @bot.command(name="버전")

@@ -63,6 +63,7 @@ export function SimulatorView({
   const [revealedCount, setRevealedCount] = useState<number>(0);
   const [threeExpanded, setThreeExpanded] = useState(false);
   const [threeShowImages, setThreeShowImages] = useState(false);
+  const [threeFlipped, setThreeFlipped] = useState<[boolean, boolean, boolean]>([false, false, false]);
 
   // /책갈피 state
   const [bookmarkFilter, setBookmarkFilter] = useState<'all' | 'daily' | 'three'>('all');
@@ -91,8 +92,17 @@ export function SimulatorView({
   const handleDrawThree = () => {
     setThreeExpanded(false);
     setThreeShowImages(false);
+    setThreeFlipped([false, false, false]);
     setThreeDrawn(drawThreeCardSpread());
     setRevealedCount(3);
+  };
+
+  const toggleThreeFlip = (idx: number) => {
+    setThreeFlipped((prev) => {
+      const next: [boolean, boolean, boolean] = [...prev];
+      next[idx] = !next[idx];
+      return next;
+    });
   };
 
   const openSaveModal = (spreadType: 'daily' | 'three', cards: DrawnCard[]) => {
@@ -194,7 +204,7 @@ export function SimulatorView({
         <div>
           <p className="text-xs text-[#6B655E] mb-1">지원 명령어</p>
           <p className="font-mono-code text-xs text-[#1C1917] leading-6">
-            /오늘의카드 · /세장뽑기 · /책갈피 · !버전 · !여백
+            /오늘의카드 · /세장뽑기 · /책갈피 · /도움말 · !버전 · !여백
           </p>
         </div>
       </section>
@@ -384,6 +394,12 @@ export function SimulatorView({
             ) : embedPreview ? (
               (() => {
                 const commentary = buildThreeSpreadCommentary(threeDrawn);
+                const orderLabels = ['첫 번째 카드', '두 번째 카드', '세 번째 카드'];
+                const posDescs: Record<string, string> = {
+                  지난날: '지금의 마음을 만든 지난날의 카드를 천천히 뒤집어 봅니다.',
+                  오늘: '지금 이 순간 가장 또렷한 오늘의 카드를 펼쳐 봅니다.',
+                  내일: '서서히 열릴 내일의 페이지를 조용히 뒤집어 봅니다.',
+                };
                 return (
                   <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6 max-w-2xl">
                     <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
@@ -396,47 +412,37 @@ export function SimulatorView({
                     <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
                       <div>
                         <p className="text-sm font-semibold text-[#F2F3F5]">
-                          세 장 뽑기 — 지난날과 오늘, 그리고 내일
+                          세 장의 카드를 책상 위에 나란히 내려두었습니다
                         </p>
                         <p className="text-xs text-[#949BA4] mt-1">
-                          시간의 결을 따라 조용히 세 장의 책갈피를 펼쳤습니다.
+                          여백 · 지난날 · 오늘 · 내일 · {todayKey}
+                        </p>
+                        <p className="text-xs text-[#DBDEE1] mt-3 bg-[#1E1F22]/70 rounded p-3">
+                          지난날부터 오늘, 그리고 내일까지 — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요.
                         </p>
                       </div>
-                      <div className="space-y-4">
-                        {threeDrawn.slice(0, revealedCount).map((item) => {
-                          const copy = item.isReversed ? item.card.reversed : item.card.upright;
-                          return (
-                            <div key={item.positionLabel} className="pt-3 border-t border-[#3F4147] space-y-1">
-                              <p className="text-xs font-semibold text-[#F2F3F5]">
-                                [{item.positionLabel}] {item.card.nameKr} · {item.isReversed ? '역방향' : '정방향'}
-                              </p>
-                              <p className="text-[11px] text-[#949BA4]">{copy.keywords.join(' · ')}</p>
-                              <p className="text-xs text-[#DBDEE1] leading-relaxed">{copy.quote}</p>
-                              <p className="text-xs text-[#B5BAC1]">질문: {copy.question}</p>
-                            </div>
-                          );
-                        })}
-                      </div>
 
-                      {/* Components V2 Collapsible (type: 24) */}
+                      {/* Components V2 Collapsible (type: 24) — Spoiler-free face-down cards */}
                       <div className="pt-3 border-t border-[#4E5058]">
                         <div className="rounded border border-[#3F4147] bg-[#1E1F22]/75 divide-y divide-[#3F4147] overflow-hidden">
                           {threeDrawn.slice(0, revealedCount).map((item, idx) => {
+                            const copy = item.isReversed ? item.card.reversed : item.card.upright;
                             const dirText = item.isReversed ? '역방향' : '정방향';
-                            const isCardOpen = threeShowImages;
+                            const isCardOpen = threeFlipped[idx];
+                            const pos = item.positionLabel ?? '';
                             return (
-                              <div key={`v2-col-${item.positionLabel}-${idx}`}>
+                              <div key={`v2-col-${pos}-${idx}`}>
                                 <button
                                   type="button"
-                                  onClick={() => setThreeShowImages((prev) => !prev)}
+                                  onClick={() => toggleThreeFlip(idx)}
                                   className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
                                 >
                                   <div className="min-w-0">
                                     <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                                      [{item.positionLabel}] {item.card.nameKr} ({dirText}) 카드 이미지
+                                      {orderLabels[idx]} · {pos} 뒤집기
                                     </p>
                                     <p className="text-[11px] text-[#949BA4] truncate">
-                                      눌러서 {item.positionLabel} 자리에 놓인 타로 카드 이미지를 펼쳐 봅니다.
+                                      {posDescs[pos] ?? `${pos} 자리에 놓인 카드를 펼쳐 봅니다.`}
                                     </p>
                                   </div>
                                   {isCardOpen ? (
@@ -446,13 +452,29 @@ export function SimulatorView({
                                   )}
                                 </button>
                                 {isCardOpen && (
-                                  <div className="px-4 pb-4 pt-2 flex justify-center bg-[#2B2D31]/40">
-                                    <TarotCardArt
-                                      card={item.card}
-                                      isReversed={item.isReversed}
-                                      positionLabel={item.positionLabel}
-                                      compact
-                                    />
+                                  <div className="px-4 pb-4 pt-3 space-y-3 bg-[#2B2D31]/40">
+                                    <div className="space-y-1">
+                                      <p className="text-sm font-semibold text-[#F2F3F5]">
+                                        [{pos}] {item.card.numeral}. {item.card.nameKr} ({item.card.nameEn})
+                                      </p>
+                                      <p className="text-[11px] text-[#949BA4]">
+                                        {item.card.arcanaLabel} · {dirText} · {copy.keywords.join(' · ')}
+                                      </p>
+                                      <p className="text-xs text-[#F2F3F5] leading-relaxed bg-[#1E1F22]/70 rounded p-2.5 mt-2">
+                                        {copy.quote}
+                                      </p>
+                                      <p className="text-xs text-[#DBDEE1] pt-1">
+                                        <span className="font-semibold text-[#F2F3F5]">질문 하나:</span> {copy.question}
+                                      </p>
+                                    </div>
+                                    <div className="flex justify-center pt-1">
+                                      <TarotCardArt
+                                        card={item.card}
+                                        isReversed={item.isReversed}
+                                        positionLabel={pos}
+                                        compact
+                                      />
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -470,7 +492,7 @@ export function SimulatorView({
                                   세 장 흐름 해설 펼쳐 보기
                                 </p>
                                 <p className="text-[11px] text-[#949BA4] truncate">
-                                  지난날·오늘·내일의 흐름과 각 카드 해설을 함께 읽어 봅니다.
+                                  세 장을 모두 뒤집은 뒤, 시간의 연결과 해설을 함께 읽어 보세요.
                                 </p>
                               </div>
                               {threeExpanded ? (
@@ -510,7 +532,7 @@ export function SimulatorView({
                       </div>
 
                       <p className="text-[11px] text-[#949BA4] pt-1">
-                        여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {todayKey}
+                        여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로
                       </p>
                     </div>
                   </div>
@@ -1030,21 +1052,17 @@ function SingleReadingCard({
         <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
           <div className="space-y-1">
             <p className="text-base font-semibold text-[#F2F3F5]">
-              {card.numeral}. {card.nameKr} ({card.nameEn})
+              오늘의 카드 한 장을 책상 위에 내려두었습니다
             </p>
             <p className="text-xs text-[#949BA4]">
-              {card.arcanaLabel} · {directionLabel} · {copy.keywords.join(' · ')}
+              여백 · {modeLabel} · {dateKey}
             </p>
           </div>
-          <p className="text-sm text-[#F2F3F5] leading-relaxed bg-[#1E1F22]/70 rounded p-3">
-            {copy.quote}
+          <p className="text-xs text-[#DBDEE1] leading-relaxed bg-[#1E1F22]/70 rounded p-3">
+            잠시 숨을 고른 뒤, 아래 접힌 카드를 눌러 조용히 뒤집어 보세요.
           </p>
-          <div className="pt-3 border-t border-[#3F4147] space-y-1">
-            <p className="text-xs font-semibold text-[#F2F3F5]">오늘의 질문 하나</p>
-            <p className="text-xs text-[#DBDEE1]">{copy.question}</p>
-          </div>
 
-          {/* Components V2 Collapsible (type: 24) */}
+          {/* Components V2 Collapsible (type: 24) — Spoiler-free face-down card */}
           <div className="pt-3 border-t border-[#4E5058]">
             <div className="rounded border border-[#3F4147] bg-[#1E1F22]/75 divide-y divide-[#3F4147] overflow-hidden">
               <div>
@@ -1055,10 +1073,10 @@ function SingleReadingCard({
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                      카드 이미지 · {card.nameKr} ({directionLabel})
+                      오늘의 카드 뒤집어 펼치기
                     </p>
                     <p className="text-[11px] text-[#949BA4] truncate">
-                      눌러서 나온 타로 카드의 활판 이미지를 펼쳐 봅니다.
+                      눌러서 뽑힌 카드의 이름, 문장, 질문과 이미지를 펼쳐 봅니다.
                     </p>
                   </div>
                   {showImage ? (
@@ -1068,8 +1086,24 @@ function SingleReadingCard({
                   )}
                 </button>
                 {showImage && (
-                  <div className="px-4 pb-4 pt-2 flex justify-center bg-[#2B2D31]/40">
-                    <TarotCardArt card={card} isReversed={isReversed} positionLabel="오늘의 문장" compact />
+                  <div className="px-4 pb-4 pt-3 space-y-3 bg-[#2B2D31]/40">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-[#F2F3F5]">
+                        {card.numeral}. {card.nameKr} ({card.nameEn})
+                      </p>
+                      <p className="text-[11px] text-[#949BA4]">
+                        {card.arcanaLabel} · {directionLabel} · {copy.keywords.join(' · ')}
+                      </p>
+                      <p className="text-xs text-[#F2F3F5] leading-relaxed bg-[#1E1F22]/70 rounded p-2.5 mt-2">
+                        {copy.quote}
+                      </p>
+                      <p className="text-xs text-[#DBDEE1] pt-1">
+                        <span className="font-semibold text-[#F2F3F5]">오늘의 질문 하나:</span> {copy.question}
+                      </p>
+                    </div>
+                    <div className="flex justify-center pt-1">
+                      <TarotCardArt card={card} isReversed={isReversed} positionLabel="오늘의 문장" compact />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1082,10 +1116,10 @@ function SingleReadingCard({
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                      카드 해설 · {card.nameKr} ({directionLabel})
+                      카드 해설 펼쳐 보기
                     </p>
                     <p className="text-[11px] text-[#949BA4] truncate">
-                      오늘의 문장과 키워드가 전하는 조용한 해설을 펼쳐 봅니다.
+                      카드를 뒤집은 뒤, 문장과 키워드가 전하는 조용한 해설을 읽어 보세요.
                     </p>
                   </div>
                   {expanded ? (
@@ -1117,7 +1151,7 @@ function SingleReadingCard({
           </div>
 
           <p className="text-[11px] text-[#949BA4]">
-            여백 · {modeLabel} · {dateKey}
+            여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로
           </p>
         </div>
       </div>
