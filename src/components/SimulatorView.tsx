@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  Feather,
   GitBranch,
   Image as ImageIcon,
+  Loader2,
   MessageSquare,
   RefreshCw,
   RotateCcw,
@@ -320,6 +322,11 @@ export function SimulatorView({
   const [dailyDrawn, setDailyDrawn] = useState<DrawnCard | null>(null);
   const [dailyExpanded, setDailyExpanded] = useState(false);
   const [dailyShowImage, setDailyShowImage] = useState(false);
+  const [dailyConcern, setDailyConcern] = useState('');
+  const [dailyAiReading, setDailyAiReading] = useState<string | null>(null);
+  const [dailyAiLoading, setDailyAiLoading] = useState(false);
+  const [dailyAiError, setDailyAiError] = useState<string | null>(null);
+  const [dailyAiOpen, setDailyAiOpen] = useState(true);
 
   // /세장뽑기 state
   const [threeDrawn, setThreeDrawn] = useState<DrawnCard[] | null>(null);
@@ -327,6 +334,11 @@ export function SimulatorView({
   const [threeExpanded, setThreeExpanded] = useState(false);
   const [threeShowImages, setThreeShowImages] = useState(false);
   const [threeFlipped, setThreeFlipped] = useState<[boolean, boolean, boolean]>([false, false, false]);
+  const [threeConcern, setThreeConcern] = useState('');
+  const [threeAiReading, setThreeAiReading] = useState<string | null>(null);
+  const [threeAiLoading, setThreeAiLoading] = useState(false);
+  const [threeAiError, setThreeAiError] = useState<string | null>(null);
+  const [threeAiOpen, setThreeAiOpen] = useState(true);
 
   // /책갈피 state
   const [bookmarkFilter, setBookmarkFilter] = useState<'all' | 'daily' | 'three'>('all');
@@ -446,6 +458,8 @@ export function SimulatorView({
     setDailyType(mode);
     setDailyExpanded(false);
     setDailyShowImage(false);
+    setDailyAiReading(null);
+    setDailyAiError(null);
     setDailyDrawn(mode === 'fixed' ? drawDailyCard('yeobaek-reader', todayKey) : drawRandomCard());
     addSimPages(10, 'tarot');
   };
@@ -454,9 +468,88 @@ export function SimulatorView({
     setThreeExpanded(false);
     setThreeShowImages(false);
     setThreeFlipped([false, false, false]);
+    setThreeAiReading(null);
+    setThreeAiError(null);
     setThreeDrawn(drawThreeCardSpread());
     setRevealedCount(3);
     addSimPages(12, 'tarot');
+  };
+
+  const requestGeminiReading = async (
+    spreadType: 'daily' | 'three',
+    cards: DrawnCard[],
+    concern: string
+  ) => {
+    const isDaily = spreadType === 'daily';
+    if (isDaily) {
+      setDailyAiLoading(true);
+      setDailyAiError(null);
+    } else {
+      setThreeAiLoading(true);
+      setThreeAiError(null);
+    }
+
+    try {
+      const payloadCards = cards.map((item) => {
+        const copy = item.isReversed ? item.card.reversed : item.card.upright;
+        return {
+          position: item.positionLabel,
+          nameKr: item.card.nameKr,
+          nameEn: item.card.nameEn,
+          isReversed: item.isReversed,
+          keywords: copy.keywords,
+          quote: copy.quote,
+          question: copy.question,
+        };
+      });
+
+      const response = await fetch('/api/gemini/reading', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadType,
+          concern: concern.trim().slice(0, 150),
+          cards: payloadCards,
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        reading?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !data.reading) {
+        const errMsg =
+          data.error || '여백의 깊은 해설을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+        if (isDaily) {
+          setDailyAiError(errMsg);
+        } else {
+          setThreeAiError(errMsg);
+        }
+        return;
+      }
+
+      if (isDaily) {
+        setDailyAiReading(data.reading);
+        setDailyAiOpen(true);
+      } else {
+        setThreeAiReading(data.reading);
+        setThreeAiOpen(true);
+      }
+    } catch {
+      const errMsg = '서버와 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+      if (isDaily) {
+        setDailyAiError(errMsg);
+      } else {
+        setThreeAiError(errMsg);
+      }
+    } finally {
+      if (isDaily) {
+        setDailyAiLoading(false);
+      } else {
+        setThreeAiLoading(false);
+      }
+    }
   };
 
   const toggleThreeFlip = (idx: number) => {
@@ -673,6 +766,27 @@ export function SimulatorView({
               <p className="text-xs text-[#6B655E] leading-relaxed">
                 한국 시간({todayKey}) 기준으로 하루에 한 장의 고정 카드를 열거나, 원할 때 새 카드를 펼쳐 볼 수 있습니다.
               </p>
+
+              <div className="pt-4 border-t border-[#E5DFD5] space-y-2">
+                <label
+                  htmlFor="yeobaek-daily-concern"
+                  className="block text-xs font-medium text-[#44403C]"
+                >
+                  마음속 고민 한 줄 (선택 · 최대 150자)
+                </label>
+                <input
+                  id="yeobaek-daily-concern"
+                  type="text"
+                  maxLength={150}
+                  value={dailyConcern}
+                  onChange={(e) => setDailyConcern(e.target.value)}
+                  placeholder="예: 요즘 마음이 자꾸 급해지는데 잠시 쉬어가도 될까요?"
+                  className="w-full px-3 py-2 text-xs bg-[#FFFFFF] border border-[#D6CEBE] rounded-md text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#14532D]"
+                />
+                <p className="text-[11px] text-[#6B655E] leading-relaxed">
+                  적지 않아도 기본 카드 해설을 그대로 읽을 수 있으며, 원할 때만 아래의 ‘깊은 문학 해설 읽기’로 Gemini 해설을 펼쳐 봅니다.
+                </p>
+              </div>
             </div>
 
             <div className="lg:col-span-8">
@@ -698,8 +812,15 @@ export function SimulatorView({
                   embedPreview={embedPreview}
                   expanded={dailyExpanded}
                   showImage={dailyShowImage}
+                  concern={dailyConcern}
+                  aiReading={dailyAiReading}
+                  aiLoading={dailyAiLoading}
+                  aiError={dailyAiError}
+                  aiOpen={dailyAiOpen}
                   onToggleExpand={() => setDailyExpanded((prev) => !prev)}
                   onToggleImage={() => setDailyShowImage((prev) => !prev)}
+                  onToggleAiOpen={() => setDailyAiOpen((prev) => !prev)}
+                  onRequestAi={() => requestGeminiReading('daily', [dailyDrawn], dailyConcern)}
                   onSave={() => openSaveModal('daily', [dailyDrawn])}
                 />
               )}
@@ -717,7 +838,7 @@ export function SimulatorView({
                   78장 덱에서 서로 겹치지 않는 세 장을 뽑아 시간의 결을 따라 읽습니다.
                 </p>
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={handleDrawThree}
@@ -727,16 +848,53 @@ export function SimulatorView({
                   {threeDrawn ? '세 장 다시 펼치기' : '세 장 펼치기'}
                 </button>
                 {threeDrawn && (
-                  <button
-                    type="button"
-                    onClick={() => openSaveModal('three', threeDrawn)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    세 장 모두 책갈피에 남기기
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={threeAiLoading}
+                      onClick={() => requestGeminiReading('three', threeDrawn, threeConcern)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#14532D]/40 bg-[#FBF9F5] text-[#14532D] rounded-md hover:bg-[#EBF3ED] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {threeAiLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Feather className="w-3.5 h-3.5" />
+                      )}
+                      {threeAiLoading
+                        ? '흐름을 엮는 중...'
+                        : threeAiReading
+                          ? '깊은 흐름 해설 다시 읽기'
+                          : '깊은 흐름 해설 읽기'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSaveModal('three', threeDrawn)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      세 장 모두 책갈피에 남기기
+                    </button>
+                  </>
                 )}
               </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-[#FFFFFF] border border-[#E5DFD5] rounded-md px-4 py-3">
+              <label
+                htmlFor="yeobaek-three-concern"
+                className="text-xs font-medium text-[#44403C] shrink-0"
+              >
+                마음속 고민 한 줄 (선택)
+              </label>
+              <input
+                id="yeobaek-three-concern"
+                type="text"
+                maxLength={150}
+                value={threeConcern}
+                onChange={(e) => setThreeConcern(e.target.value)}
+                placeholder="예: 새로운 일을 시작하려는데 지난 경험 때문에 망설여집니다."
+                className="w-full px-3 py-1.5 text-xs bg-[#FBF9F5] border border-[#D6CEBE] rounded-md text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#14532D]"
+              />
             </div>
 
             {!threeDrawn ? (
@@ -883,8 +1041,52 @@ export function SimulatorView({
                               </div>
                             )}
                           </div>
+
+                          {threeAiReading && (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setThreeAiOpen((prev) => !prev)}
+                                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                    여백의 깊은 흐름 해설 (AI)
+                                  </p>
+                                  <p className="text-[11px] text-[#949BA4] truncate">
+                                    {threeConcern.trim()
+                                      ? '적어 두신 고민과 세 장의 시간 흐름을 엮어 적은 문장입니다.'
+                                      : '세 장의 결을 이어 천천히 적은 문학 해설입니다.'}
+                                  </p>
+                                </div>
+                                {threeAiOpen ? (
+                                  <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                                )}
+                              </button>
+                              {threeAiOpen && (
+                                <div className="px-4 pb-4 pt-2.5 space-y-2 bg-[#2B2D31]/40">
+                                  {threeConcern.trim() && (
+                                    <p className="text-[11px] text-[#949BA4]">
+                                      적어 둔 고민: “{threeConcern.trim()}”
+                                    </p>
+                                  )}
+                                  <p className="text-xs text-[#F2F3F5] leading-[1.85] whitespace-pre-line">
+                                    {threeAiReading}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
+
+                      {threeAiError && (
+                        <p className="text-xs text-[#F87171] bg-[#1E1F22]/70 rounded px-3 py-2">
+                          {threeAiError}
+                        </p>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
@@ -893,6 +1095,15 @@ export function SimulatorView({
                           className="px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
                         >
                           세 장 책갈피 남기기
+                        </button>
+                        <button
+                          type="button"
+                          disabled={threeAiLoading}
+                          onClick={() => requestGeminiReading('three', threeDrawn, threeConcern)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#3B4A41] hover:bg-[#495C51] disabled:opacity-60 text-[#F2F3F5] rounded transition-colors cursor-pointer"
+                        >
+                          {threeAiLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                          {threeAiLoading ? '흐름 해설을 고르는 중...' : '깊은 흐름 해설 읽기'}
                         </button>
                       </div>
 
@@ -1021,6 +1232,56 @@ export function SimulatorView({
                         </div>
                       )}
                     </div>
+
+                    {/* Optional Live Gemini Three-Card Literary Reading */}
+                    {(threeAiLoading || threeAiError || threeAiReading) && (
+                      <div className="border border-[#14532D]/30 rounded-md bg-[#FBF9F5] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setThreeAiOpen((prev) => !prev)}
+                          className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-[#F3EFE8]/70 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <Feather className="w-4 h-4 text-[#14532D] shrink-0" />
+                            <div>
+                              <p className="text-xs text-[#14532D]">Gemini 문학 해설 · 선택적 깊이 읽기</p>
+                              <p className="font-serif-kr text-base text-[#1C1917] mt-0.5">
+                                여백의 깊은 흐름 해설
+                              </p>
+                            </div>
+                          </div>
+                          {threeAiOpen ? (
+                            <ChevronUp className="w-4 h-4 text-[#6B655E]" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#6B655E]" />
+                          )}
+                        </button>
+
+                        {threeAiOpen && (
+                          <div className="px-6 pb-6 pt-4 border-t border-[#E5DFD5] space-y-3">
+                            {threeConcern.trim() && (
+                              <p className="text-xs text-[#6B655E]">
+                                적어 둔 고민 · “{threeConcern.trim()}”
+                              </p>
+                            )}
+                            {threeAiLoading ? (
+                              <div className="flex items-center gap-2.5 text-sm text-[#44403C] py-2">
+                                <Loader2 className="w-4 h-4 animate-spin text-[#14532D]" />
+                                <span className="font-serif-kr">
+                                  여백의 사서가 세 장의 문장을 천천히 엮고 있습니다...
+                                </span>
+                              </div>
+                            ) : threeAiError ? (
+                              <p className="text-xs text-[#991B1B] leading-relaxed">{threeAiError}</p>
+                            ) : (
+                              <p className="font-serif-kr text-[15px] leading-[1.95] text-[#1C1917] whitespace-pre-line">
+                                {threeAiReading}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()
@@ -1996,8 +2257,15 @@ interface SingleReadingCardProps {
   embedPreview: boolean;
   expanded: boolean;
   showImage: boolean;
+  concern: string;
+  aiReading: string | null;
+  aiLoading: boolean;
+  aiError: string | null;
+  aiOpen: boolean;
   onToggleExpand: () => void;
   onToggleImage: () => void;
+  onToggleAiOpen: () => void;
+  onRequestAi: () => void;
   onSave: () => void;
 }
 
@@ -2008,8 +2276,15 @@ function SingleReadingCard({
   embedPreview,
   expanded,
   showImage,
+  concern,
+  aiReading,
+  aiLoading,
+  aiError,
+  aiOpen,
   onToggleExpand,
   onToggleImage,
+  onToggleAiOpen,
+  onRequestAi,
   onSave,
 }: SingleReadingCardProps) {
   const { card, isReversed } = drawn;
@@ -2115,8 +2390,48 @@ function SingleReadingCard({
                   </div>
                 )}
               </div>
+
+              {aiReading && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={onToggleAiOpen}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                        여백의 깊은 문학 해설 (AI)
+                      </p>
+                      <p className="text-[11px] text-[#949BA4] truncate">
+                        {concern.trim()
+                          ? '적어 두신 고민과 카드의 결을 엮어 적은 문장입니다.'
+                          : '카드의 상징과 문장을 조금 더 천천히 풀어 적은 해설입니다.'}
+                      </p>
+                    </div>
+                    {aiOpen ? (
+                      <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                    )}
+                  </button>
+                  {aiOpen && (
+                    <div className="px-4 pb-4 pt-2.5 space-y-2 bg-[#2B2D31]/40">
+                      {concern.trim() && (
+                        <p className="text-[11px] text-[#949BA4]">적어 둔 고민: “{concern.trim()}”</p>
+                      )}
+                      <p className="text-xs text-[#F2F3F5] leading-[1.85] whitespace-pre-line">
+                        {aiReading}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
+
+          {aiError && (
+            <p className="text-xs text-[#F87171] bg-[#1E1F22]/70 rounded px-3 py-2">{aiError}</p>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
@@ -2125,6 +2440,15 @@ function SingleReadingCard({
               className="px-3.5 py-1.5 text-xs font-medium bg-[#4E5058] hover:bg-[#6D6F78] text-[#FFFFFF] rounded transition-colors cursor-pointer"
             >
               책갈피에 끼워 두기
+            </button>
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={onRequestAi}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#3B4A41] hover:bg-[#495C51] disabled:opacity-60 text-[#F2F3F5] rounded transition-colors cursor-pointer"
+            >
+              {aiLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+              {aiLoading ? '문장을 고르는 중...' : '깊은 문학 해설 읽기'}
             </button>
           </div>
 
@@ -2183,6 +2507,51 @@ function SingleReadingCard({
         </div>
       )}
 
+      {(aiLoading || aiError || aiReading) && (
+        <div className="border border-[#14532D]/30 rounded-md bg-[#FBF9F5] overflow-hidden">
+          <button
+            type="button"
+            onClick={onToggleAiOpen}
+            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#F3EFE8]/70 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Feather className="w-3.5 h-3.5 text-[#14532D] shrink-0" />
+              <div>
+                <p className="text-[11px] text-[#14532D]">Gemini 문학 해설 · 선택적 깊이 읽기</p>
+                <p className="font-serif-kr text-sm text-[#1C1917]">여백의 깊은 문학 해설</p>
+              </div>
+            </div>
+            {aiOpen ? (
+              <ChevronUp className="w-4 h-4 text-[#6B655E]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#6B655E]" />
+            )}
+          </button>
+
+          {aiOpen && (
+            <div className="px-5 pb-5 pt-3.5 border-t border-[#E5DFD5] space-y-2.5">
+              {concern.trim() && (
+                <p className="text-xs text-[#6B655E]">적어 둔 고민 · “{concern.trim()}”</p>
+              )}
+              {aiLoading ? (
+                <div className="flex items-center gap-2 text-sm text-[#44403C] py-1">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#14532D]" />
+                  <span className="font-serif-kr">
+                    여백의 사서가 오늘의 문장을 천천히 고르고 있습니다...
+                  </span>
+                </div>
+              ) : aiError ? (
+                <p className="text-xs text-[#991B1B] leading-relaxed">{aiError}</p>
+              ) : (
+                <p className="font-serif-kr text-[15px] leading-[1.95] text-[#1C1917] whitespace-pre-line">
+                  {aiReading}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="pt-4 border-t border-[#E5DFD5] flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-[#6B655E] font-mono-code">{dateKey} KST</span>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -2193,6 +2562,23 @@ function SingleReadingCard({
           >
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             {expanded ? '해설 접기' : '해설 펼치기'}
+          </button>
+          <button
+            type="button"
+            disabled={aiLoading}
+            onClick={onRequestAi}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#14532D]/40 bg-[#FBF9F5] text-[#14532D] rounded-md hover:bg-[#EBF3ED] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {aiLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Feather className="w-3.5 h-3.5" />
+            )}
+            {aiLoading
+              ? '문장을 고르는 중...'
+              : aiReading
+                ? '깊은 해설 다시 읽기'
+                : '깊은 문학 해설 읽기'}
           </button>
           <button
             type="button"

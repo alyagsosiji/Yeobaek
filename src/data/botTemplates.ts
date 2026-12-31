@@ -42,6 +42,7 @@ from card_renderer import (
     render_my_library_card_png_bytes,
     render_rank_card_png_bytes,
 )
+from gemini_reader import GeminiLiteraryReader
 from git_manager import get_version_report, perform_manual_update
 from storage import BookmarkStorage
 
@@ -1150,6 +1151,10 @@ if HAS_COMPONENTS_V2:
             mode_label: str,
             cards_payload: list[dict[str, Any]],
             image_filename: str | None = None,
+            concern: str = "",
+            ai_reading: str | None = None,
+            ai_note: str | None = None,
+            gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
             super().__init__(timeout=600)
@@ -1160,6 +1165,9 @@ if HAS_COMPONENTS_V2:
             self.mode_label = mode_label
             self.cards_payload = cards_payload
             self.image_filename = image_filename
+            self.concern = concern
+            self.ai_reading = ai_reading
+            self.gemini_reader = gemini_reader
             self.collapsible_placement = collapsible_placement
 
             orientation = card["reversed"] if is_reversed else card["upright"]
@@ -1191,6 +1199,10 @@ if HAS_COMPONENTS_V2:
                     }
                 )
 
+            commentary_body = build_card_commentary(card, is_reversed)
+            if ai_note:
+                commentary_body += f"\\n\\n-# {ai_note}"
+
             collapsible_items: list[dict[str, Any]] = [
                 build_collapsible_item(
                     label="오늘의 카드 뒤집어 펼치기",
@@ -1205,11 +1217,25 @@ if HAS_COMPONENTS_V2:
                     components=[
                         {
                             "type": 10,
-                            "content": build_card_commentary(card, is_reversed),
+                            "content": commentary_body,
                         }
                     ],
                 ),
             ]
+            if ai_reading:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label="여백의 맞춤 문학 해설 펼쳐 보기",
+                        description="남겨 두신 고민과 뽑힌 카드의 결을 엮어 쓴 짧은 산문 해설입니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 10,
+                                "content": f"**여백의 맞춤 문학 해설**\\n\\n{ai_reading}",
+                            }
+                        ],
+                    )
+                )
             self._collapsible_payload = build_collapsible_component(collapsible_items)
 
             save_btn = ActionButton(
@@ -1219,12 +1245,22 @@ if HAS_COMPONENTS_V2:
             )
             row = discord.ui.ActionRow()
             row.add_item(save_btn)
+            if gemini_reader and gemini_reader.is_available() and not ai_reading:
+                row.add_item(
+                    ActionButton(
+                        label="깊은 문학 해설 읽기",
+                        style=discord.ButtonStyle.secondary,
+                        handler=self._on_ai_reading,
+                    )
+                )
 
+            concern_block = f"\\n\\n**적어 둔 고민**\\n> {concern}" if concern else ""
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 오늘의 카드 한 장을 책상 위에 내려두었습니다\\n"
                     f"-# 여백 · {mode_label} · {get_kst_date_key()}\\n\\n"
                     "> 잠시 숨을 고른 뒤, 아래 접힌 카드를 눌러 조용히 뒤집어 보세요."
+                    f"{concern_block}"
                 ),
                 row,
                 discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
@@ -1250,7 +1286,7 @@ if HAS_COMPONENTS_V2:
             traceback.print_exc()
             await _send_ephemeral_error(
                 interaction,
-                f"책갈피를 여는 중 오류가 발생했습니다: \`{type(error).__name__}: {error}\`",
+                f"요청을 처리하는 중 오류가 발생했습니다: \`{type(error).__name__}: {error}\`",
             )
 
         async def _on_save(self, interaction: discord.Interaction) -> None:
@@ -1268,6 +1304,44 @@ if HAS_COMPONENTS_V2:
             )
             await interaction.response.send_modal(modal)
 
+        async def _on_ai_reading(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 본인만 깊은 문학 해설을 요청할 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+            if not self.gemini_reader or not self.gemini_reader.is_available():
+                await interaction.response.send_message(
+                    "지금은 깊은 문학 해설 기능이 연결되어 있지 않습니다.",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.defer(ephemeral=True)
+            result = await self.gemini_reader.generate_reading(
+                user_id=interaction.user.id,
+                spread_type="daily",
+                drawn_cards=[("오늘의 문장", self.card, self.is_reversed)],
+                concern=self.concern,
+                date_key=get_kst_date_key(),
+            )
+            if not result["ok"]:
+                await interaction.followup.send(result["error_message"], ephemeral=True)
+                return
+            direction_label = "역방향" if self.is_reversed else "정방향"
+            reply_view = discord.ui.LayoutView(timeout=180)
+            reply_view.add_item(
+                discord.ui.Container(
+                    discord.ui.TextDisplay(
+                        f"### 여백의 깊은 문학 해설\\n"
+                        f"-# {self.card['numeral']}. {self.card['nameKr']} ({direction_label}) · 오늘 남은 해설 {result['remaining_today']}회\\n\\n"
+                        f"{result['text']}"
+                    ),
+                    accent_colour=COLOR_REVERSED if self.is_reversed else COLOR_UPRIGHT,
+                )
+            )
+            await interaction.followup.send(view=reply_view, ephemeral=True)
+
     class ThreeCardsCollapsibleV2View(discord.ui.LayoutView):
         """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /세장뽑기 뷰 (한 장씩 뒤집기 체험)"""
 
@@ -1278,6 +1352,10 @@ if HAS_COMPONENTS_V2:
             drawn: list[tuple[str, dict[str, Any], bool]],
             cards_payload: list[dict[str, Any]],
             image_filenames: list[str] | None = None,
+            concern: str = "",
+            ai_reading: str | None = None,
+            ai_note: str | None = None,
+            gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
             super().__init__(timeout=600)
@@ -1286,6 +1364,9 @@ if HAS_COMPONENTS_V2:
             self.drawn = drawn
             self.cards_payload = cards_payload
             self.image_filenames = image_filenames or []
+            self.concern = concern
+            self.ai_reading = ai_reading
+            self.gemini_reader = gemini_reader
             self.collapsible_placement = collapsible_placement
 
             order_labels = ["첫 번째 카드", "두 번째 카드", "세 번째 카드"]
@@ -1336,6 +1417,10 @@ if HAS_COMPONENTS_V2:
                     )
                 )
 
+            spread_commentary = build_three_spread_commentary(drawn)
+            if ai_note:
+                spread_commentary += f"\\n\\n-# {ai_note}"
+
             collapsible_items.append(
                 build_collapsible_item(
                     label="세 장 흐름 해설 펼쳐 보기",
@@ -1344,11 +1429,25 @@ if HAS_COMPONENTS_V2:
                     components=[
                         {
                             "type": 10,
-                            "content": build_three_spread_commentary(drawn),
+                            "content": spread_commentary,
                         }
                     ],
                 )
             )
+            if ai_reading:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label="여백의 깊은 흐름 해설 펼쳐 보기",
+                        description="남겨 두신 고민과 세 장의 흐름을 하나의 산문으로 엮어 쓴 해설입니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 10,
+                                "content": f"**여백의 깊은 흐름 해설**\\n\\n{ai_reading}",
+                            }
+                        ],
+                    )
+                )
             self._collapsible_payload = build_collapsible_component(collapsible_items)
 
             save_btn = ActionButton(
@@ -1358,12 +1457,22 @@ if HAS_COMPONENTS_V2:
             )
             row = discord.ui.ActionRow()
             row.add_item(save_btn)
+            if gemini_reader and gemini_reader.is_available() and not ai_reading:
+                row.add_item(
+                    ActionButton(
+                        label="깊은 흐름 해설 읽기",
+                        style=discord.ButtonStyle.secondary,
+                        handler=self._on_ai_reading,
+                    )
+                )
 
+            concern_block = f"\\n\\n**적어 둔 고민**\\n> {concern}" if concern else ""
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 세 장의 카드를 책상 위에 나란히 내려두었습니다\\n"
                     f"-# 여백 · 지난날 · 오늘 · 내일 · {get_kst_date_key()}\\n\\n"
                     "> 지난날부터 오늘, 그리고 내일까지 — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요."
+                    f"{concern_block}"
                 ),
                 row,
                 discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
@@ -1389,7 +1498,7 @@ if HAS_COMPONENTS_V2:
             traceback.print_exc()
             await _send_ephemeral_error(
                 interaction,
-                f"책갈피를 여는 중 오류가 발생했습니다: \`{type(error).__name__}: {error}\`",
+                f"요청을 처리하는 중 오류가 발생했습니다: \`{type(error).__name__}: {error}\`",
             )
 
         async def _on_save(self, interaction: discord.Interaction) -> None:
@@ -1407,6 +1516,47 @@ if HAS_COMPONENTS_V2:
             )
             await interaction.response.send_modal(modal)
 
+        async def _on_ai_reading(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "카드를 뽑은 본인만 깊은 흐름 해설을 요청할 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+            if not self.gemini_reader or not self.gemini_reader.is_available():
+                await interaction.response.send_message(
+                    "지금은 깊은 흐름 해설 기능이 연결되어 있지 않습니다.",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.defer(ephemeral=True)
+            result = await self.gemini_reader.generate_reading(
+                user_id=interaction.user.id,
+                spread_type="three",
+                drawn_cards=self.drawn,
+                concern=self.concern,
+                date_key=get_kst_date_key(),
+            )
+            if not result["ok"]:
+                await interaction.followup.send(result["error_message"], ephemeral=True)
+                return
+            summary_names = " → ".join(
+                f"{card['nameKr']}({'역' if rev else '정'})"
+                for _, card, rev in self.drawn
+            )
+            reply_view = discord.ui.LayoutView(timeout=180)
+            reply_view.add_item(
+                discord.ui.Container(
+                    discord.ui.TextDisplay(
+                        f"### 여백의 깊은 흐름 해설\\n"
+                        f"-# {summary_names} · 오늘 남은 해설 {result['remaining_today']}회\\n\\n"
+                        f"{result['text']}"
+                    ),
+                    accent_colour=COLOR_UPRIGHT,
+                )
+            )
+            await interaction.followup.send(view=reply_view, ephemeral=True)
+
     class HelpCollapsibleV2View(discord.ui.LayoutView):
         """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /도움말 뷰"""
 
@@ -1421,16 +1571,16 @@ if HAS_COMPONENTS_V2:
 
             collapsible_items: list[dict[str, Any]] = [
                 build_collapsible_item(
-                    label="카드 뒤집어 펼치기 · 해설 사용법",
-                    description="처음에는 카드가 덮여 있으며, 접기 항목을 눌러 직접 뒤집어 확인합니다.",
+                    label="카드 뒤집어 펼치기 · 맞춤 문학 해설 사용법",
+                    description="처음에는 카드가 덮여 있으며, 고민을 적거나 버튼을 눌러 깊은 문학 해설도 읽습니다.",
                     expanded=False,
                     components=[
                         {
                             "type": 10,
                             "content": (
-                                "• \`/오늘의카드\` 를 실행하면 카드가 덮인 채로 놓입니다. **오늘의 카드 뒤집어 펼치기**를 누르면 카드 이름, 문장, 질문과 활판 이미지가 한 번에 열립니다.\\n"
-                                "• \`/세장뽑기\` 에서는 **지난날 → 오늘 → 내일** 카드를 한 장씩 직접 뒤집어 본 뒤, 맨 아래 **세 장 흐름 해설**을 펼쳐 읽을 수 있습니다.\\n"
-                                "• 역방향 카드가 나오면 일러스트가 180° 뒤집혀 표시됩니다."
+                                "• \`/오늘의카드\` 와 \`/세장뽑기\` 를 실행하면 카드가 덮인 채로 놓입니다. 접기 항목을 눌러 카드를 직접 뒤집어 확인해 보세요.\\n"
+                                "• 선택 옵션 \`고민\` 에 지금 마음을 담아 둔 짧은 문장을 적으면, 뽑힌 카드와 고민을 엮은 **여백의 맞춤 문학 해설**이 접기 안에 함께 담깁니다. (\`비공개: True\` 로 나만 볼 수 있습니다)\\n"
+                                "• 고민을 적지 않았더라도 카드 아래 **깊은 문학 해설 읽기 / 깊은 흐름 해설 읽기** 버튼으로 나에게만 보이는 깊은 해설을 요청할 수 있습니다."
                             ),
                         }
                     ],
@@ -2923,6 +3073,7 @@ class YeobaekBot(commands.Bot):
         }
         db_path = Path(os.getenv("DB_PATH", str(DATA_DIR / "yeobaek.db")))
         self.storage = BookmarkStorage(db_path)
+        self.gemini = GeminiLiteraryReader()
         self.started_at = get_kst_now()
         self.status_index = 0
         self._chat_xp_cooldowns: dict[tuple[int, int], float] = {}
@@ -2998,7 +3149,7 @@ class YeobaekBot(commands.Bot):
     async def on_ready(self) -> None:
         print(
             f"[여백] 로그인 완료: {self.user} (총 {len(self.deck)}장 덱 · "
-            f"discord.py {discord.__version__} · V2={HAS_COMPONENTS_V2} · Pillow={HAS_PIL})"
+            f"discord.py {discord.__version__} · V2={HAS_COMPONENTS_V2} · Pillow={HAS_PIL} · Gemini={self.gemini.is_available()})"
         )
         if not self.rotate_status.is_running():
             self.rotate_status.start()
@@ -3085,7 +3236,11 @@ async def _send_collapsible_v2_message(
 
 
 @bot.tree.command(name="오늘의카드", description="하루 한 장, 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
-@app_commands.describe(방식="오늘의 고정 카드를 볼지, 새로운 한 장을 뽑을지 고릅니다.")
+@app_commands.describe(
+    방식="오늘의 고정 카드를 볼지, 새로운 한 장을 뽑을지 고릅니다.",
+    고민="마음속 짧은 고민 (선택 · 입력 시 카드와 고민을 엮은 여백의 맞춤 문학 해설이 함께 열립니다)",
+    비공개="나에게만 조용히 보이게 할지 선택합니다. (고민을 적을 때 추천)",
+)
 @app_commands.choices(
     방식=[
         app_commands.Choice(name="오늘의 고정 카드 (하루 한 장)", value="daily"),
@@ -3095,8 +3250,11 @@ async def _send_collapsible_v2_message(
 async def slash_daily_card(
     interaction: discord.Interaction,
     방식: app_commands.Choice[str] | None = None,
+    고민: str | None = None,
+    비공개: bool = False,
 ) -> None:
     mode = 방식.value if 방식 else "daily"
+    clean_concern = (고민 or "").strip()[:180]
     if mode == "daily":
         card, is_reversed = draw_daily_for_user(bot.deck, interaction.user.id)
         mode_label = "오늘의 카드"
@@ -3119,8 +3277,9 @@ async def slash_daily_card(
     ]
     await bot.award_tarot_pages(interaction, 10)
     await bot.storage.record_arcana_draws(interaction.user.id, [str(card.get("arcana", ""))])
+
     if HAS_COMPONENTS_V2:
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=비공개)
         image_filename: str | None = None
         raw_files: list[tuple[str, bytes]] = []
         if HAS_PIL:
@@ -3133,6 +3292,24 @@ async def slash_daily_card(
             )
             raw_files.append((image_filename, png_bytes))
 
+        ai_reading: str | None = None
+        ai_note: str | None = None
+        if clean_concern:
+            if bot.gemini.is_available():
+                res = await bot.gemini.generate_reading(
+                    user_id=interaction.user.id,
+                    spread_type="daily",
+                    drawn_cards=[("오늘의 문장", card, is_reversed)],
+                    concern=clean_concern,
+                    date_key=get_kst_date_key(),
+                )
+                if res["ok"]:
+                    ai_reading = res["text"]
+                else:
+                    ai_note = res["error_message"]
+            else:
+                ai_note = "맞춤 문학 해설을 쓰려면 서버 .env 에 GEMINI_API_KEY 설정이 필요합니다. 우선 기본 문학 해설로 안내해 드립니다."
+
         await _send_collapsible_v2_message(
             interaction=interaction,
             make_collapsible_view=lambda placement: SingleCardCollapsibleV2View(
@@ -3143,6 +3320,10 @@ async def slash_daily_card(
                 mode_label=mode_label,
                 cards_payload=cards_payload,
                 image_filename=image_filename,
+                concern=clean_concern,
+                ai_reading=ai_reading,
+                ai_note=ai_note,
+                gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
             raw_files=raw_files,
@@ -3154,9 +3335,25 @@ async def slash_daily_card(
                 mode_label=mode_label,
                 cards_payload=cards_payload,
             ),
+            ephemeral=비공개,
         )
     else:
+        await interaction.response.defer(ephemeral=비공개)
         embed = build_single_card_embed(card, is_reversed, mode_label, expanded=False)
+        if clean_concern and bot.gemini.is_available():
+            res = await bot.gemini.generate_reading(
+                user_id=interaction.user.id,
+                spread_type="daily",
+                drawn_cards=[("오늘의 문장", card, is_reversed)],
+                concern=clean_concern,
+                date_key=get_kst_date_key(),
+            )
+            if res["ok"]:
+                embed.add_field(
+                    name="여백의 맞춤 문학 해설",
+                    value=res["text"][:1024],
+                    inline=False,
+                )
         fallback_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
         fallback_view = SaveBookmarkView(
             storage=bot.storage,
@@ -3171,11 +3368,20 @@ async def slash_daily_card(
                 )
             ],
         )
-        await interaction.response.send_message(embed=embed, view=fallback_view)
+        await interaction.followup.send(embed=embed, view=fallback_view, ephemeral=비공개)
 
 
 @bot.tree.command(name="세장뽑기", description="지난날과 오늘, 그리고 내일의 흐름을 세 장의 카드로 펼칩니다.")
-async def slash_three_cards(interaction: discord.Interaction) -> None:
+@app_commands.describe(
+    고민="세 장의 흐름으로 읽어 보고 싶은 짧은 고민 (선택 · 입력 시 맞춤 흐름 해설이 함께 열립니다)",
+    비공개="나에게만 조용히 보이게 할지 선택합니다. (고민을 적을 때 추천)",
+)
+async def slash_three_cards(
+    interaction: discord.Interaction,
+    고민: str | None = None,
+    비공개: bool = False,
+) -> None:
+    clean_concern = (고민 or "").strip()[:180]
     drawn = draw_three_cards(bot.deck)
     cards_payload = []
     for position, card, is_reversed in drawn:
@@ -3198,7 +3404,7 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
         [str(c.get("arcana", "")) for _, c, _ in drawn],
     )
     if HAS_COMPONENTS_V2:
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=비공개)
         image_filenames: list[str] = []
         raw_files: list[tuple[str, bytes]] = []
         if HAS_PIL:
@@ -3212,6 +3418,24 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
             raw_files = await asyncio.to_thread(_render_all)
             image_filenames = [fname for fname, _ in raw_files]
 
+        ai_reading: str | None = None
+        ai_note: str | None = None
+        if clean_concern:
+            if bot.gemini.is_available():
+                res = await bot.gemini.generate_reading(
+                    user_id=interaction.user.id,
+                    spread_type="three",
+                    drawn_cards=drawn,
+                    concern=clean_concern,
+                    date_key=get_kst_date_key(),
+                )
+                if res["ok"]:
+                    ai_reading = res["text"]
+                else:
+                    ai_note = res["error_message"]
+            else:
+                ai_note = "맞춤 흐름 해설을 쓰려면 서버 .env 에 GEMINI_API_KEY 설정이 필요합니다. 우선 기본 흐름 해설로 안내해 드립니다."
+
         await _send_collapsible_v2_message(
             interaction=interaction,
             make_collapsible_view=lambda placement: ThreeCardsCollapsibleV2View(
@@ -3220,6 +3444,10 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
                 drawn=drawn,
                 cards_payload=cards_payload,
                 image_filenames=image_filenames,
+                concern=clean_concern,
+                ai_reading=ai_reading,
+                ai_note=ai_note,
+                gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
             raw_files=raw_files,
@@ -3229,9 +3457,25 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
                 drawn=drawn,
                 cards_payload=cards_payload,
             ),
+            ephemeral=비공개,
         )
     else:
+        await interaction.response.defer(ephemeral=비공개)
         embed = build_three_cards_embed(drawn, expanded=False)
+        if clean_concern and bot.gemini.is_available():
+            res = await bot.gemini.generate_reading(
+                user_id=interaction.user.id,
+                spread_type="three",
+                drawn_cards=drawn,
+                concern=clean_concern,
+                date_key=get_kst_date_key(),
+            )
+            if res["ok"]:
+                embed.add_field(
+                    name="여백의 깊은 흐름 해설",
+                    value=res["text"][:1024],
+                    inline=False,
+                )
         fallback_view = SaveBookmarkView(
             storage=bot.storage,
             author_id=interaction.user.id,
@@ -3247,7 +3491,7 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
             ],
             button_label="세 장 모두 책갈피에 남기기",
         )
-        await interaction.response.send_message(embed=embed, view=fallback_view)
+        await interaction.followup.send(embed=embed, view=fallback_view, ephemeral=비공개)
 
 
 @bot.tree.command(name="책갈피", description="내가 모아 둔 카드와 한 줄 기록을 펼쳐 봅니다.")
@@ -3713,9 +3957,9 @@ def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
         name="이용 팁",
         value=(
             "• 카드 아래 접기 영역에서 카드를 직접 뒤집어 **이름·문장·이미지**와 **해설**을 펼쳐 볼 수 있습니다.\\n"
+            "• \`/오늘의카드\` · \`/세장뽑기\` 에서 \`고민\` 을 적거나 **깊은 문학 해설 읽기** 버튼을 누르면 여백의 맞춤 산문 해설을 받아 볼 수 있습니다.\\n"
             "• \`/타로사전\` 으로 궁금한 카드의 이름·영문·코드·키워드를 입력해 78장 도감을 바로 찾아보세요.\\n"
-            "• \`/출석\` 으로 하루 한 번 서재 도장을 찍고, \`/랭크\` 에서 나만의 서재 랭크 카드를 확인해 보세요.\\n"
-            "• 마음에 남는 문장은 **책갈피에 끼워 두기** 버튼으로 한 줄 기록과 함께 보관하세요."
+            "• \`/출석\` 으로 하루 한 번 24절기 계절 도장을 찍고, \`/내서재\` · \`/랭크\` 에서 나의 서재 기록을 확인해 보세요."
         ),
         inline=False,
     )
@@ -5641,10 +5885,193 @@ def render_my_library_card_png_bytes(
     return buf.getvalue()
 `;
 
+export const GEMINI_READER_PY_CONTENT = `"""
+여백 (Yeobaek) — 선택형 Gemini 문학 타로 해설 모듈
+- .env 의 GEMINI_API_KEY 가 설정된 경우에만 조용히 활성화됩니다.
+- 키가 없거나 일일 호출 한도를 넘겨도 봇의 기본 문학 타로 기능은 중단되지 않습니다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Any
+
+try:
+    from google import genai
+    from google.genai import types as genai_types
+
+    HAS_GEMINI_SDK = True
+except ImportError:
+    genai = None  # type: ignore[assignment]
+    genai_types = None  # type: ignore[assignment]
+    HAS_GEMINI_SDK = False
+
+DEFAULT_GEMINI_MODEL = "gemini-helium"
+
+YEOBAEK_SYSTEM_INSTRUCTION = (
+    "당신은 문학 타로 서재 「여백(Yeobaek)」의 조용한 사서입니다.\\n"
+    "아래 원칙을 반드시 지키며 한국어로만 답합니다.\\n"
+    "1. 과장된 예언('반드시 이루어집니다', '큰 행운이 옵니다')이나 점술가 같은 단정적인 말투를 쓰지 않습니다.\\n"
+    "2. 이모지, 느낌표 남발, 글머리 기호 목록을 쓰지 않고, 책 갈피에 끼워 둔 짧은 편지 같은 차분한 경어체 산문(4~6문장)으로 씁니다.\\n"
+    "3. 뽑힌 카드의 상징·정역방향·문학 글귀와 이용자의 고민(있는 경우)을 자연스럽게 엮어 지금 마음을 정리할 수 있는 조용한 시선을 건넵니다.\\n"
+    "4. 의학적·법률적·재무적·심리치료적 전문 조언은 하지 않습니다.\\n"
+    "5. 마지막 문장은 이용자가 스스로에게 건네 볼 수 있는 담백한 질문 하나로 부드럽게 마무리합니다."
+)
+
+
+class GeminiLiteraryReader:
+    def __init__(self) -> None:
+        self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        self.model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+        limit_raw = os.getenv("GEMINI_DAILY_LIMIT", "8").strip()
+        self.daily_limit = int(limit_raw) if limit_raw.isdigit() and int(limit_raw) > 0 else 8
+        self._daily_usage: dict[tuple[str, int], int] = {}
+        self._client: Any | None = None
+
+        if HAS_GEMINI_SDK and self.api_key:
+            try:
+                self._client = genai.Client(api_key=self.api_key)
+            except Exception as exc:
+                print(f"[여백] Gemini 클라이언트 초기화 생략: {exc}")
+                self._client = None
+
+    def is_available(self) -> bool:
+        return bool(self._client is not None and self.api_key)
+
+    def _build_prompt(
+        self,
+        spread_type: str,
+        drawn_cards: list[tuple[str, dict[str, Any], bool]],
+        concern: str,
+    ) -> str:
+        card_blocks: list[str] = []
+        for position, card, is_reversed in drawn_cards[:3]:
+            orientation = card["reversed"] if is_reversed else card["upright"]
+            direction = "역방향" if is_reversed else "정방향"
+            kw = ", ".join(orientation.get("keywords", []))
+            card_blocks.append(
+                f"[{position}] {card['nameKr']} ({card['nameEn']}) · {direction}\\n"
+                f"키워드: {kw}\\n"
+                f"카드 문장: {orientation.get('quote', '')}\\n"
+                f"기본 질문: {orientation.get('question', '')}"
+            )
+        cards_text = "\\n\\n".join(card_blocks)
+        if concern:
+            header = f"이용자가 적어 둔 마음속 고민:\\n“{concern}”\\n\\n이 고민의 결에 맞춰 "
+        else:
+            header = "이용자가 별도 고민 없이 조용히 카드를 펼쳤습니다.\\n\\n"
+
+        if spread_type == "three":
+            return f"{header}아래 세 장의 카드(지난날 → 오늘 → 내일)가 이어지는 흐름을 여백의 문체로 5~6문장 산문으로 풀어 주세요.\\n\\n{cards_text}"
+        return f"{header}아래 한 장의 카드가 전하는 결을 여백의 문체로 4~5문장 산문으로 풀어 주세요.\\n\\n{cards_text}"
+
+    def _call_sync(self, prompt: str) -> str:
+        if self._client is None:
+            raise RuntimeError("Gemini 클라이언트가 초기화되지 않았습니다.")
+
+        # 최신 google-genai Interactions API 우선 사용 (미지원 버전이면 models.generate_content 폴백)
+        if hasattr(self._client, "interactions") and hasattr(self._client.interactions, "create"):
+            try:
+                interaction = self._client.interactions.create(
+                    model=self.model,
+                    input=prompt,
+                    system_instruction=YEOBAEK_SYSTEM_INSTRUCTION,
+                    store=False,
+                )
+                text = getattr(interaction, "output_text", None)
+                if isinstance(text, str) and text.strip():
+                    return text.strip()
+            except (AttributeError, TypeError):
+                pass
+
+        config = (
+            genai_types.GenerateContentConfig(system_instruction=YEOBAEK_SYSTEM_INSTRUCTION)
+            if genai_types is not None
+            else {"system_instruction": YEOBAEK_SYSTEM_INSTRUCTION}
+        )
+        response = self._client.models.generate_content(
+            model=self.model,
+            contents=prompt,
+            config=config,
+        )
+        text = getattr(response, "text", None)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+        raise RuntimeError("빈 응답이 반환되었습니다.")
+
+    async def generate_reading(
+        self,
+        *,
+        user_id: int,
+        spread_type: str,
+        drawn_cards: list[tuple[str, dict[str, Any], bool]],
+        concern: str = "",
+        date_key: str = "",
+    ) -> dict[str, Any]:
+        if not self.is_available():
+            return {
+                "ok": False,
+                "text": "",
+                "error_message": "서버 .env 에 GEMINI_API_KEY 가 설정되어 있지 않아 깊은 문학 해설을 불러올 수 없습니다.",
+                "remaining_today": 0,
+            }
+
+        usage_key = (date_key, user_id)
+        used = self._daily_usage.get(usage_key, 0)
+        if used >= self.daily_limit:
+            return {
+                "ok": False,
+                "text": "",
+                "error_message": f"오늘의 깊은 문학 해설({self.daily_limit}회)을 모두 펼쳐 보셨습니다. 내일 다시 조용히 열어 주세요.",
+                "remaining_today": 0,
+            }
+
+        prompt = self._build_prompt(spread_type, drawn_cards, concern.strip()[:180])
+        try:
+            text = await asyncio.wait_for(asyncio.to_thread(self._call_sync, prompt), timeout=22.0)
+        except asyncio.TimeoutError:
+            return {
+                "ok": False,
+                "text": "",
+                "error_message": "여백의 사서가 문장을 고르는 데 시간이 조금 길어졌습니다. 잠시 후 다시 시도해 주세요.",
+                "remaining_today": max(0, self.daily_limit - used),
+            }
+        except Exception as exc:
+            err_str = str(exc)
+            print(f"[여백] Gemini 해설 생성 오류 ({type(exc).__name__}): {err_str}")
+            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                msg = "잠시 요청이 몰려 깊은 문학 해설을 쉬어 가고 있습니다. 조금 뒤에 다시 시도해 주세요."
+            elif "403" in err_str or "API_KEY" in err_str or "PERMISSION_DENIED" in err_str:
+                msg = "GEMINI_API_KEY 권한을 확인하지 못했습니다. 서버 .env 설정을 확인해 주세요."
+            else:
+                msg = "지금은 깊은 문학 해설을 불러오지 못했습니다. 기본 문학 해설로 마음을 천천히 읽어 보세요."
+            return {
+                "ok": False,
+                "text": "",
+                "error_message": msg,
+                "remaining_today": max(0, self.daily_limit - used),
+            }
+
+        # 오래된 날짜 키 정리 (메모리 누적 방지)
+        if len(self._daily_usage) > 1000:
+            self._daily_usage = {k: v for k, v in self._daily_usage.items() if k[0] == date_key}
+
+        new_used = used + 1
+        self._daily_usage[usage_key] = new_used
+        return {
+            "ok": True,
+            "text": text[:1600],
+            "error_message": "",
+            "remaining_today": max(0, self.daily_limit - new_used),
+        }
+`;
+
 export const REQUIREMENTS_TXT_CONTENT = `discord.py>=2.6.0
 python-dotenv>=1.0.1
 aiosqlite>=0.20.0
 Pillow>=10.4.0
+google-genai>=1.0.0
 `;
 
 export const GITIGNORE_CONTENT = `# 기존 .env 및 사용자 책갈피 DB는 GitHub 수동 업데이트(!여백) 시 절대 건드리지 않습니다.
@@ -5892,8 +6319,8 @@ export const README_MD_CONTENT = `# 여백 (Yeobaek) — 문학 타로 디스코
 
 - **78장 전체 문학 타로 덱 내장**: 메이저 아르카나 22장 + 마이너 아르카나 56장(완드·컵·소드·펜타클), 정방향·역방향 총 156개의 문학 글귀와 사색 질문
 - **슬래시 명령어**
-  - \`/오늘의카드\` — 하루 한 장, 오늘의 문장 (고정 일일 카드 / 새로 뽑기 선택, 책갈피 저장)
-  - \`/세장뽑기\` — 지난날과 오늘, 그리고 내일 (3장 흐름 스프레드, 책갈피 저장)
+  - \`/오늘의카드\` — 하루 한 장, 오늘의 문장 (고정 일일 카드 / 새로 뽑기, 선택형 고민 맞춤 Gemini 문학 해설, 책갈피 저장)
+  - \`/세장뽑기\` — 지난날과 오늘, 그리고 내일 (3장 흐름 스프레드, 선택형 고민 맞춤 / 깊은 흐름 Gemini 해설, 책갈피 저장)
   - \`/타로사전\` — 78장 서재 도감 검색 (카드 이름·영문·코드·키워드 자동완성, 정·역방향 문장·해설·활판 이미지)
   - \`/출석\` — 24절기 · 사계절 서재 출석 도장 (계절별 인장 7일 도장판 PNG 이미지, 연속·누적 출석, 서재 칭호, 오늘의 한마디)
   - \`/내서재\` — 나의 서재 요약표 (출석·책갈피·랭크·자주 마주친 아르카나 분포를 담은 고서 장서표 PNG 이미지)
@@ -5910,7 +6337,7 @@ export const README_MD_CONTENT = `# 여백 (Yeobaek) — 문학 타로 디스코
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → 봇 선택 → **Bot** 메뉴 이동
 2. **Privileged Gateway Intents** 에서 **Message Content Intent** 활성화 (\`!버전\`, \`!여백\` 인식에 필요)
-3. 기존 \`.env\` 파일에 \`DISCORD_TOKEN\` 이 들어 있는지 확인 (선택적으로 \`OWNER_ID=봇주디스코드ID\`, \`GUILD_ID=테스트서버ID\` 추가 가능)
+3. 기존 \`.env\` 파일에 \`DISCORD_TOKEN\` 이 들어 있는지 확인 (선택적으로 \`GEMINI_API_KEY=제미나이키\`, \`GEMINI_DAILY_LIMIT=8\`, \`OWNER_ID=봇주디스코드ID\`, \`GUILD_ID=테스트서버ID\` 추가 가능)
 
 ## 우분투(Ubuntu) 24시간 원클릭 설치 및 구동
 
@@ -5988,10 +6415,17 @@ export function getBotSourceFiles(deckJson: string): BotSourceFile[] {
       content: STORAGE_PY_CONTENT,
     },
     {
+      filename: 'gemini_reader.py',
+      label: 'Gemini 문학 해설 모듈',
+      language: 'python',
+      summary: '.env GEMINI_API_KEY 기반 선택형 고민 맞춤·깊은 흐름 문학 해설 (일일 한도·자동 폴백)',
+      content: GEMINI_READER_PY_CONTENT,
+    },
+    {
       filename: 'requirements.txt',
       label: '의존성 목록',
       language: 'text',
-      summary: 'discord.py, python-dotenv, aiosqlite 필수 패키지 목록',
+      summary: 'discord.py, python-dotenv, aiosqlite, Pillow, google-genai 필수 패키지 목록',
       content: REQUIREMENTS_TXT_CONTENT,
     },
     {
