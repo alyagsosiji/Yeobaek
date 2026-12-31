@@ -248,3 +248,239 @@ def render_card_png_bytes(
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def render_attendance_stamp_png_bytes(
+    summary: dict[str, Any],
+    chapter_title: str,
+    reader_name: str = "",
+) -> bytes:
+    """여백 서재 출석부 — 7일 도장판 빈티지 독서 카드 PNG 렌더링 (720x440)"""
+    if not HAS_PIL:
+        raise RuntimeError(
+            "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
+        )
+
+    width, height = 720, 440
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 이중 고서 테두리 및 네 모서리 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+
+    font_header_latin = _load_font(LATIN_FONT_CANDIDATES, 14, prefer_kr=False)
+    font_title = _load_font(KR_FONT_CANDIDATES, 26, prefer_kr=True)
+    font_sub = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_stamp = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_day = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
+    font_date = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
+    font_metric = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+
+    _draw_centered_text(draw, width // 2, 58, "YEOBAEK READING ROOM · ATTENDANCE", font_header_latin, COLOR_BRONZE)
+    title_text = f"{reader_name}의 서재 출석부" if reader_name else "여백 서재 출석부"
+    _draw_centered_text(draw, width // 2, 96, title_text[:24], font_title, INK_DARK)
+    _draw_centered_text(
+        draw,
+        width // 2,
+        132,
+        f"{chapter_title}  ·  {summary.get('date_key', '')}",
+        font_sub,
+        COLOR_UPRIGHT,
+    )
+
+    draw.line((64, 158, width - 64, 158), fill=INK_BORDER, width=1)
+
+    # 최근 7일 도장 슬롯
+    recent_days = summary.get("recent_7_days", [])[-7:]
+    count = max(1, len(recent_days))
+    start_x = 98
+    end_x = width - 98
+    step = (end_x - start_x) / max(1, count - 1) if count > 1 else 0
+    cy = 236
+    radius = 30
+
+    for idx, day in enumerate(recent_days):
+        cx = int(start_x + idx * step)
+        checked = bool(day.get("checked"))
+        if checked:
+            draw.ellipse(
+                (cx - radius, cy - radius, cx + radius, cy + radius),
+                fill=(235, 243, 237),
+                outline=COLOR_UPRIGHT,
+                width=3,
+            )
+            draw.ellipse(
+                (cx - radius + 5, cy - radius + 5, cx + radius - 5, cy + radius - 5),
+                outline=COLOR_BRONZE,
+                width=1,
+            )
+            _draw_centered_text(draw, cx, cy, "여백", font_stamp, COLOR_UPRIGHT)
+        else:
+            draw.ellipse(
+                (cx - radius, cy - radius, cx + radius, cy + radius),
+                outline=INK_BORDER,
+                width=2,
+            )
+            _draw_centered_text(draw, cx, cy, "·", font_stamp, INK_MUTED)
+
+        _draw_centered_text(draw, cx, cy + 48, str(day.get("weekday", "")), font_day, INK_DARK if checked else INK_MUTED)
+        _draw_centered_text(draw, cx, cy + 70, str(day.get("short_date", "")), font_date, INK_MUTED)
+
+    draw.line((64, 336, width - 64, 336), fill=INK_BORDER, width=1)
+
+    metrics_line = (
+        f"누적 {summary.get('total_days', 0)}일   ·   "
+        f"연속 {summary.get('current_streak', 0)}일째   ·   "
+        f"최장 {summary.get('longest_streak', 0)}일   ·   "
+        f"이번 달 {summary.get('month_days', 0)}일"
+    )
+    _draw_centered_text(draw, width // 2, 376, metrics_line, font_metric, INK_DARK)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_rank_card_png_bytes(
+    profile: dict[str, Any],
+    reader_name: str,
+    tier_title: str,
+    avatar_bytes: bytes | None = None,
+) -> bytes:
+    """여백 서재 랭크 카드 — 고서 장서표(Ex-Libris) 스타일 PNG 렌더링 (900x320)"""
+    if not HAS_PIL:
+        raise RuntimeError(
+            "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
+        )
+
+    width, height = 900, 320
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 좌측 아바타 패널 배경 (따뜻한 미색 종이)
+    draw.rectangle((18, 18, 266, height - 18), fill=(244, 239, 229))
+    draw.line((266, 28, 266, height - 28), fill=INK_BORDER, width=1)
+
+    # 이중 고서 테두리 및 네 모서리 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+
+    font_latin_sm = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
+    font_rank_num = _load_font(LATIN_FONT_CANDIDATES, 26, prefer_kr=False)
+    font_name = _load_font(KR_FONT_CANDIDATES, 30, prefer_kr=True)
+    font_tier = _load_font(KR_FONT_CANDIDATES, 18, prefer_kr=True)
+    font_meta = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
+    font_bar = _load_font(KR_FONT_CANDIDATES, 14, prefer_kr=True)
+    font_seal = _load_font(KR_FONT_CANDIDATES, 42, prefer_kr=True)
+
+    # 좌측 원형 프로필 아바타 (없으면 서재 도장 모노그램)
+    avatar_cx, avatar_cy = 142, 148
+    avatar_r = 76
+    pasted_avatar = False
+    if avatar_bytes:
+        try:
+            with Image.open(io.BytesIO(avatar_bytes)) as av:
+                av_rgba = av.convert("RGBA")
+                side = min(av_rgba.width, av_rgba.height)
+                left = (av_rgba.width - side) // 2
+                top = (av_rgba.height - side) // 2
+                av_sq = av_rgba.crop((left, top, left + side, top + side))
+                resample = getattr(Image, "Resampling", Image).LANCZOS
+                av_sq = av_sq.resize((avatar_r * 2, avatar_r * 2), resample)
+
+                mask = Image.new("L", (avatar_r * 2, avatar_r * 2), 0)
+                mask_draw = ImageDraw.Draw(mask)
+                mask_draw.ellipse((0, 0, avatar_r * 2, avatar_r * 2), fill=255)
+                img.paste(av_sq, (avatar_cx - avatar_r, avatar_cy - avatar_r), mask)
+                pasted_avatar = True
+        except Exception:
+            pasted_avatar = False
+
+    if not pasted_avatar:
+        draw.ellipse(
+            (avatar_cx - avatar_r, avatar_cy - avatar_r, avatar_cx + avatar_r, avatar_cy + avatar_r),
+            fill=(235, 243, 237),
+        )
+        initial = (reader_name.strip()[:1] or "여")
+        _draw_centered_text(draw, avatar_cx, avatar_cy, initial, font_seal, COLOR_UPRIGHT)
+
+    # 아바타 이중 프레임
+    draw.ellipse(
+        (avatar_cx - avatar_r - 5, avatar_cy - avatar_r - 5, avatar_cx + avatar_r + 5, avatar_cy + avatar_r + 5),
+        outline=COLOR_UPRIGHT,
+        width=3,
+    )
+    draw.ellipse(
+        (avatar_cx - avatar_r - 11, avatar_cy - avatar_r - 11, avatar_cx + avatar_r + 11, avatar_cy + avatar_r + 11),
+        outline=COLOR_BRONZE,
+        width=1,
+    )
+    _draw_centered_text(
+        draw,
+        avatar_cx,
+        256,
+        f"제{profile.get('level', 1)}권",
+        font_tier,
+        COLOR_UPRIGHT,
+    )
+
+    # 우측 정보 영역
+    rx = 304
+    rx_end = width - 56
+
+    draw.text((rx, 52), "YEOBAEK READING ROOM · EX-LIBRIS RANK", fill=COLOR_BRONZE, font=font_latin_sm)
+
+    # 우상단 순위 표기 (RANK #N)
+    rank_text = f"RANK #{profile.get('rank_position', 1)}"
+    rank_bbox = draw.textbbox((0, 0), rank_text, font=font_rank_num)
+    rank_w = rank_bbox[2] - rank_bbox[0]
+    draw.text((rx_end - rank_w, 46), rank_text, fill=COLOR_UPRIGHT, font=font_rank_num)
+
+    # 독자 이름 & 칭호
+    safe_name = (reader_name or "여백의 독자")[:18]
+    draw.text((rx, 86), safe_name, fill=INK_DARK, font=font_name)
+    draw.text(
+        (rx, 130),
+        f"제{profile.get('level', 1)}권  ·  {tier_title}",
+        fill=COLOR_UPRIGHT,
+        font=font_tier,
+    )
+
+    # 활동 카운터
+    stats_text = (
+        f"누적 {int(profile.get('total_pages', 0)):,}쪽   ·   "
+        f"출석 {int(profile.get('attendance_count', 0))}일   ·   "
+        f"타로 {int(profile.get('tarot_count', 0))}회   ·   "
+        f"대화 {int(profile.get('message_count', 0))}회"
+    )
+    draw.text((rx, 168), stats_text, fill=INK_MUTED, font=font_meta)
+
+    # 진행 바 (쪽수 / 다음 권)
+    bar_x0, bar_y0 = rx, 214
+    bar_x1, bar_y1 = rx_end, 238
+    bar_w = bar_x1 - bar_x0
+    current_p = int(profile.get("current_pages", 0))
+    needed_p = max(1, int(profile.get("needed_pages", 100)))
+    ratio = max(0.0, min(1.0, current_p / needed_p))
+    fill_w = max(14, int(bar_w * ratio)) if current_p > 0 else 0
+
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(235, 229, 218), outline=INK_BORDER, width=1)
+    if fill_w > 0:
+        draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=12, fill=COLOR_UPRIGHT)
+
+    pct = int(profile.get("progress_pct", 0))
+    progress_left = f"{current_p:,} / {needed_p:,} 쪽"
+    progress_right = f"다음 권까지 {max(0, needed_p - current_p):,}쪽 ({pct}%)"
+    draw.text((bar_x0, 252), progress_left, fill=INK_DARK, font=font_bar)
+    pr_bbox = draw.textbbox((0, 0), progress_right, font=font_bar)
+    pr_w = pr_bbox[2] - pr_bbox[0]
+    draw.text((bar_x1 - pr_w, 252), progress_right, fill=INK_MUTED, font=font_bar)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()

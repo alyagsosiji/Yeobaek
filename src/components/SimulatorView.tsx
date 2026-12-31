@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  Award,
   Bookmark,
   Check,
   ChevronDown,
@@ -7,9 +8,11 @@ import {
   Edit3,
   GitBranch,
   Image as ImageIcon,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Shuffle,
+  Stamp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,7 +30,191 @@ import { TarotCardArt } from './TarotCardArt';
 const HERO_IMAGE = '/src/assets/images/yeobaek_hero_still_life_1798703129069.jpg';
 const CARD_BACK_IMAGE = '/src/assets/images/yeobaek_card_back_1798703129876.jpg';
 
-type CommandMode = 'daily' | 'three' | 'bookmarks' | 'owner';
+type CommandMode = 'daily' | 'three' | 'attendance' | 'rank' | 'bookmarks' | 'owner';
+
+interface RankState {
+  readerName: string;
+  totalPages: number;
+  messageCount: number;
+  attendanceCount: number;
+  tarotCount: number;
+  bookmarkCount: number;
+}
+
+const RANK_STORAGE_KEY = 'yeobaek_web_rank_v1';
+
+function getRankTierTitle(level: number): string {
+  if (level >= 40) return '여백의 고전';
+  if (level >= 25) return '달빛 아래 책장을 넘기는 이';
+  if (level >= 15) return '오래된 서재의 사서';
+  if (level >= 10) return '계절을 기록하는 문장가';
+  if (level >= 6) return '조용한 서재의 단골';
+  if (level >= 3) return '여백을 채우는 이';
+  return '첫 페이지를 연 독자';
+}
+
+function computeRankProgress(totalPages: number) {
+  let remaining = Math.max(0, Math.floor(totalPages));
+  let level = 1;
+  while (true) {
+    const needed = 100 + (level - 1) * 60;
+    if (remaining < needed) {
+      return {
+        level,
+        currentPages: remaining,
+        neededPages: needed,
+        progressPct: Math.round((remaining / needed) * 100),
+        tierTitle: getRankTierTitle(level),
+      };
+    }
+    remaining -= needed;
+    level += 1;
+  }
+}
+
+function loadInitialRankState(): RankState {
+  try {
+    const raw = localStorage.getItem(RANK_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.totalPages === 'number') {
+        return {
+          readerName: typeof parsed.readerName === 'string' && parsed.readerName.trim() ? parsed.readerName : '여백의 독자',
+          totalPages: parsed.totalPages,
+          messageCount: parsed.messageCount ?? 0,
+          attendanceCount: parsed.attendanceCount ?? 0,
+          tarotCount: parsed.tarotCount ?? 0,
+          bookmarkCount: parsed.bookmarkCount ?? 0,
+        };
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {
+    readerName: '여백의 독자',
+    totalPages: 342,
+    messageCount: 18,
+    attendanceCount: 2,
+    tarotCount: 6,
+    bookmarkCount: 2,
+  };
+}
+
+interface AttendanceRecord {
+  dateKey: string;
+  checkedAt: string;
+  note: string;
+}
+
+const ATTENDANCE_STORAGE_KEY = 'yeobaek_web_attendance_v1';
+
+const ATTENDANCE_QUOTES = [
+  '하루의 틈에 잠시 앉아 숨을 고르는 일만으로도, 오늘은 충분히 잘 지나가고 있습니다.',
+  '서두르지 않고 펼쳐 둔 한 페이지가 오늘의 마음을 조용히 지켜 줍니다.',
+  '어제의 문장을 다 읽지 못했어도 괜찮습니다. 오늘의 여백은 늘 새 종이로 열립니다.',
+  '작은 도장 하나가 쌓여, 어느 날 돌아보면 한 권의 조용한 계절이 되어 있습니다.',
+  '바쁜 하루 사이로 잠깐 고개를 들어 숨 쉬는 이 시간이 당신의 책갈피가 되기를 바랍니다.',
+  '큰 결심보다 매일 책상 앞에 잠시 머무는 다정한 습관이 마음을 오래 붙들어 줍니다.',
+  '아직 적히지 않은 오늘의 페이지에는 서두르지 않아도 될 만큼의 여백이 남아 있습니다.',
+  '고요히 문을 두드린 오늘의 발자국이, 내일의 당신에게 잔잔한 안부가 되어 줄 것입니다.',
+];
+
+function shiftDateKey(baseDateKey: string, deltaDays: number): string {
+  const [y, m, d] = baseDateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function getWeekdayKr(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return ['일', '월', '화', '수', '목', '금', '토'][dt.getUTCDay()];
+}
+
+function getAttendanceChapterTitle(totalDays: number): string {
+  if (totalDays >= 100) return '오래된 서재의 벗';
+  if (totalDays >= 60) return '계절을 건너는 독자';
+  if (totalDays >= 30) return '한 달을 채운 기록자';
+  if (totalDays >= 14) return '조용한 서재의 단골';
+  if (totalDays >= 7) return '일주일의 책갈피';
+  if (totalDays >= 3) return '여백에 머무는 이';
+  return '첫 장을 펼친 독자';
+}
+
+function loadInitialAttendance(todayKey: string): AttendanceRecord[] {
+  try {
+    const raw = localStorage.getItem(ATTENDANCE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  const dMinus2 = shiftDateKey(todayKey, -2);
+  const dMinus1 = shiftDateKey(todayKey, -1);
+  return [
+    { dateKey: dMinus2, checkedAt: `${dMinus2} 21:14 KST`, note: '비 오는 저녁, 조용히 책장을 넘겼다.' },
+    { dateKey: dMinus1, checkedAt: `${dMinus1} 09:32 KST`, note: '따뜻한 차 한 잔과 함께 하루를 열었다.' },
+  ];
+}
+
+function computeAttendanceStats(records: AttendanceRecord[], todayKey: string) {
+  const map = new Map(records.map((r) => [r.dateKey, r]));
+  const sortedDates = Array.from(map.keys()).sort();
+
+  let longest = sortedDates.length > 0 ? 1 : 0;
+  let run = sortedDates.length > 0 ? 1 : 0;
+  for (let i = 1; i < sortedDates.length; i += 1) {
+    const prevNext = shiftDateKey(sortedDates[i - 1], 1);
+    if (prevNext === sortedDates[i]) {
+      run += 1;
+      if (run > longest) longest = run;
+    } else {
+      run = 1;
+    }
+  }
+
+  let currentStreak = 0;
+  let cursor = todayKey;
+  while (map.has(cursor)) {
+    currentStreak += 1;
+    cursor = shiftDateKey(cursor, -1);
+  }
+
+  const monthPrefix = todayKey.slice(0, 7);
+  const monthDays = sortedDates.filter((dk) => dk.startsWith(monthPrefix)).length;
+  const recent7 = Array.from({ length: 7 }, (_, idx) => {
+    const dk = shiftDateKey(todayKey, idx - 6);
+    return {
+      dateKey: dk,
+      shortDate: `${dk.slice(5, 7)}.${dk.slice(8, 10)}`,
+      weekday: getWeekdayKr(dk),
+      checked: map.has(dk),
+    };
+  });
+
+  const todayRecord = map.get(todayKey) ?? null;
+  const quoteIdx = todayKey.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % ATTENDANCE_QUOTES.length;
+
+  return {
+    checkedToday: Boolean(todayRecord),
+    todayRecord,
+    totalDays: sortedDates.length,
+    currentStreak,
+    longestStreak: longest,
+    monthDays,
+    firstDate: sortedDates[0] ?? todayKey,
+    chapterTitle: getAttendanceChapterTitle(Math.max(1, sortedDates.length)),
+    quote: ATTENDANCE_QUOTES[quoteIdx],
+    recent7,
+    recentEntries: [...records].sort((a, b) => b.dateKey.localeCompare(a.dateKey)).slice(0, 7),
+  };
+}
 
 interface SimulatorViewProps {
   bookmarks: BookmarkEntry[];
@@ -82,11 +269,109 @@ export function SimulatorView({
 
   const todayKey = getKstDateKey();
 
+  // /출석 state (persisted locally for preview)
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() =>
+    loadInitialAttendance(todayKey)
+  );
+  const [attendanceNoteDraft, setAttendanceNoteDraft] = useState('');
+  const [attendanceJustStamped, setAttendanceJustStamped] = useState(false);
+  const [attendanceBoardOpen, setAttendanceBoardOpen] = useState(false);
+  const [attendanceHistoryOpen, setAttendanceHistoryOpen] = useState(false);
+  const [attendanceVisitorsOpen, setAttendanceVisitorsOpen] = useState(false);
+
+  // /랭크 · /순위 state
+  const [rankState, setRankState] = useState<RankState>(loadInitialRankState);
+  const [rankDetailOpen, setRankDetailOpen] = useState(false);
+  const [rankBoardOpen, setRankBoardOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ATTENDANCE_STORAGE_KEY, JSON.stringify(attendanceRecords));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [attendanceRecords]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RANK_STORAGE_KEY, JSON.stringify(rankState));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [rankState]);
+
+  const attendanceStats = computeAttendanceStats(attendanceRecords, todayKey);
+  const rankProgress = computeRankProgress(rankState.totalPages);
+
+  const sampleLeaderboard = [
+    { name: '서재지기', pages: 780, isSelf: false },
+    { name: '밤의 책갈피', pages: 520, isSelf: false },
+    { name: rankState.readerName || '여백의 독자', pages: rankState.totalPages, isSelf: true },
+    { name: '고요한 새벽', pages: 215, isSelf: false },
+    { name: '잉크 한 방울', pages: 110, isSelf: false },
+  ].sort((a, b) => b.pages - a.pages);
+  const selfRankPosition = Math.max(1, sampleLeaderboard.findIndex((entry) => entry.isSelf) + 1);
+
+  const addSimPages = (
+    delta: number,
+    source: 'message' | 'attendance' | 'tarot' | 'bookmark'
+  ) => {
+    setRankState((prev) => ({
+      ...prev,
+      totalPages: prev.totalPages + delta,
+      messageCount: prev.messageCount + (source === 'message' ? 1 : 0),
+      attendanceCount: prev.attendanceCount + (source === 'attendance' ? 1 : 0),
+      tarotCount: prev.tarotCount + (source === 'tarot' ? 1 : 0),
+      bookmarkCount: prev.bookmarkCount + (source === 'bookmark' ? 1 : 0),
+    }));
+  };
+
+  const handleCheckInToday = () => {
+    const cleanNote = attendanceNoteDraft.trim().slice(0, 80);
+    const nowTime = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    const wasAlreadyChecked = attendanceStats.checkedToday;
+    setAttendanceRecords((prev) => {
+      const exists = prev.find((item) => item.dateKey === todayKey);
+      if (exists) {
+        if (!cleanNote) return prev;
+        return prev.map((item) =>
+          item.dateKey === todayKey ? { ...item, note: cleanNote } : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          dateKey: todayKey,
+          checkedAt: `${todayKey} ${nowTime} KST`,
+          note: cleanNote,
+        },
+      ];
+    });
+    if (!wasAlreadyChecked) {
+      addSimPages(30, 'attendance');
+    }
+    setAttendanceJustStamped(!wasAlreadyChecked);
+    setAttendanceNoteDraft('');
+  };
+
+  const handleResetAttendanceSim = () => {
+    setAttendanceRecords([]);
+    setAttendanceJustStamped(false);
+    setAttendanceNoteDraft('');
+  };
+
   const handleDrawDaily = (mode: 'fixed' | 'random') => {
     setDailyType(mode);
     setDailyExpanded(false);
     setDailyShowImage(false);
     setDailyDrawn(mode === 'fixed' ? drawDailyCard('yeobaek-reader', todayKey) : drawRandomCard());
+    addSimPages(10, 'tarot');
   };
 
   const handleDrawThree = () => {
@@ -95,6 +380,7 @@ export function SimulatorView({
     setThreeFlipped([false, false, false]);
     setThreeDrawn(drawThreeCardSpread());
     setRevealedCount(3);
+    addSimPages(12, 'tarot');
   };
 
   const toggleThreeFlip = (idx: number) => {
@@ -113,6 +399,7 @@ export function SimulatorView({
   const submitSaveModal = () => {
     if (!pendingSave) return;
     onAddBookmark(pendingSave.spreadType, pendingSave.cards, memoDraft.trim());
+    addSimPages(15, 'bookmark');
     setPendingSave(null);
     setMemoDraft('');
   };
@@ -204,7 +491,7 @@ export function SimulatorView({
         <div>
           <p className="text-xs text-[#6B655E] mb-1">지원 명령어</p>
           <p className="font-mono-code text-xs text-[#1C1917] leading-6">
-            /오늘의카드 · /세장뽑기 · /책갈피 · /도움말 · !버전 · !여백
+            /오늘의카드 · /세장뽑기 · /출석 · /랭크 · /순위 · /책갈피 · /도움말 · !버전 · !여백
           </p>
         </div>
       </section>
@@ -221,11 +508,13 @@ export function SimulatorView({
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Command Selector */}
-            <div className="inline-flex items-center p-1 bg-[#F3EFE8] rounded-md border border-[#E5DFD5]">
+            <div className="inline-flex items-center p-1 bg-[#F3EFE8] rounded-md border border-[#E5DFD5] overflow-x-auto">
               {(
                 [
                   { id: 'daily', label: '/오늘의카드' },
                   { id: 'three', label: '/세장뽑기' },
+                  { id: 'attendance', label: '/출석' },
+                  { id: 'rank', label: '/랭크 · /순위' },
                   { id: 'bookmarks', label: `/책갈피 (${bookmarks.length})` },
                   { id: 'owner', label: '!버전 · !여백' },
                 ] as const
@@ -663,7 +952,610 @@ export function SimulatorView({
           </div>
         )}
 
-        {/* Mode 3: /책갈피 */}
+        {/* Mode 3: /출석 (서재 출석부) */}
+        {commandMode === 'attendance' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-4 space-y-5">
+              <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
+                <div>
+                  <p className="text-xs text-[#6B655E]">/출석 · 하루 한 번 서재 도장</p>
+                  <h3 className="font-serif-kr text-xl text-[#1C1917] mt-1">
+                    오늘의 서재에 발자국 남기기
+                  </h3>
+                  <p className="text-xs text-[#44403C] leading-[1.75] mt-2">
+                    요란한 점수 대신 고요한 독서 카드에 하루 한 번 도장을 찍습니다. 최근 7일 도장판
+                    PNG 이미지와 서재 칭호, 오늘의 짧은 문장을 함께 받아 보세요.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="yeobaek-attendance-note"
+                    className="block text-xs font-medium text-[#44403C]"
+                  >
+                    오늘의 한마디 (선택, 최대 80자)
+                  </label>
+                  <input
+                    id="yeobaek-attendance-note"
+                    type="text"
+                    maxLength={80}
+                    value={attendanceNoteDraft}
+                    onChange={(e) => setAttendanceNoteDraft(e.target.value)}
+                    placeholder="예: 창밖 바람을 들으며 하루를 시작합니다."
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F5] border border-[#D6CEBE] rounded-md text-[#1C1917] focus:outline-none focus:border-[#14532D]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCheckInToday}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#14532D] text-[#FBF9F5] rounded-md hover:bg-[#0F3E21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Stamp className="w-3.5 h-3.5" />
+                    {attendanceStats.checkedToday
+                      ? attendanceNoteDraft.trim()
+                        ? '오늘의 한마디 고치기'
+                        : '오늘 출석 확인하기'
+                      : '오늘의 서재에 도장 찍기'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetAttendanceSim}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-[#D6CEBE] text-[#44403C] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    초기화
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[#6B655E] leading-relaxed pt-2 border-t border-[#E5DFD5]">
+                  한국 시간({todayKey}) 기준으로 하루 한 번 도장이 찍히며, 실제 봇에서는 SQLite
+                  출석부에 안전하게 누적됩니다.
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-8">
+              {embedPreview ? (
+                <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6">
+                  <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
+                    <span className="font-semibold text-[#F2F3F5]">여백</span>
+                    <span>·</span>
+                    <span>APP</span>
+                    <span>·</span>
+                    <span>Components V2</span>
+                  </div>
+                  <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
+                    <div className="space-y-1">
+                      <p className="text-base font-semibold text-[#F2F3F5]">
+                        {attendanceStats.checkedToday && !attendanceJustStamped
+                          ? '오늘은 이미 서재에 다녀가셨습니다'
+                          : attendanceStats.checkedToday
+                            ? '오늘의 서재에 도장을 찍었습니다'
+                            : '아직 오늘의 도장을 찍지 않았습니다'}
+                      </p>
+                      <p className="text-xs text-[#949BA4]">
+                        여백 서재 출석부 · {todayKey} · {attendanceStats.chapterTitle}
+                      </p>
+                    </div>
+
+                    <p className="text-xs text-[#DBDEE1] leading-relaxed bg-[#1E1F22]/70 rounded p-3">
+                      {attendanceStats.quote}
+                    </p>
+
+                    <p className="text-xs text-[#DBDEE1]">
+                      누적 <strong className="text-[#F2F3F5]">{attendanceStats.totalDays}일</strong> ·
+                      연속 <strong className="text-[#F2F3F5]">{attendanceStats.currentStreak}일째</strong> ·
+                      이번 달 <strong className="text-[#F2F3F5]">{attendanceStats.monthDays}일</strong>
+                    </p>
+
+                    {attendanceStats.todayRecord?.note && (
+                      <div className="text-xs space-y-1">
+                        <p className="font-semibold text-[#F2F3F5]">오늘 남긴 한마디</p>
+                        <p className="text-[#DBDEE1] bg-[#1E1F22]/70 rounded p-2.5">
+                          {attendanceStats.todayRecord.note}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Components V2 Collapsible (type: 24) */}
+                    <div className="pt-3 border-t border-[#4E5058]">
+                      <div className="rounded border border-[#3F4147] bg-[#1E1F22]/75 divide-y divide-[#3F4147] overflow-hidden">
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setAttendanceBoardOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                최근 7일 출석 도장판 펼쳐 보기
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                지난 일주일의 발자국 도장판과 최장 연속 출석 기록을 확인합니다.
+                              </p>
+                            </div>
+                            {attendanceBoardOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {attendanceBoardOpen && (
+                            <div className="px-4 pb-4 pt-3 space-y-3 bg-[#2B2D31]/40">
+                              <p className="font-mono-code text-[11px] text-[#DBDEE1] bg-[#1E1F22] rounded px-2.5 py-1.5">
+                                {attendanceStats.recent7
+                                  .map((d) => `${d.weekday} ${d.checked ? '●' : '○'}`)
+                                  .join(' · ')}
+                              </p>
+                              {/* Vintage Stamp Card Preview */}
+                              <div className="rounded border-2 border-[#14532D] bg-[#FBF7EE] text-[#1C1917] p-4 space-y-3">
+                                <div className="text-center border-b border-[#D6CEBE] pb-2.5">
+                                  <p className="font-serif-latin text-[10px] tracking-[0.2em] text-[#A68A64]">
+                                    YEOBAEK READING ROOM · ATTENDANCE
+                                  </p>
+                                  <p className="font-serif-kr text-sm text-[#1C1917] mt-0.5">
+                                    여백 서재 출석부
+                                  </p>
+                                  <p className="text-[11px] text-[#14532D]">
+                                    {attendanceStats.chapterTitle} · {todayKey}
+                                  </p>
+                                </div>
+                                <div className="grid grid-cols-7 gap-1.5 text-center">
+                                  {attendanceStats.recent7.map((day) => (
+                                    <div key={day.dateKey} className="flex flex-col items-center gap-1">
+                                      <div
+                                        className={`w-9 h-9 rounded-full flex items-center justify-center text-[10px] font-serif-kr ${
+                                          day.checked
+                                            ? 'border-2 border-[#14532D] bg-[#EBF3ED] text-[#14532D]'
+                                            : 'border border-[#D6CEBE] text-[#A8A29E]'
+                                        }`}
+                                      >
+                                        {day.checked ? '여백' : '·'}
+                                      </div>
+                                      <span className="text-[10px] text-[#44403C]">{day.weekday}</span>
+                                      <span className="text-[9px] text-[#6B655E] font-mono-code">
+                                        {day.shortDate}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <p className="text-center text-[11px] text-[#44403C] border-t border-[#D6CEBE] pt-2">
+                                  누적 {attendanceStats.totalDays}일 · 연속 {attendanceStats.currentStreak}일째 ·
+                                  최장 {attendanceStats.longestStreak}일 · 이번 달 {attendanceStats.monthDays}일
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setAttendanceHistoryOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                최근 출석 기록 · 한마디 펼쳐 보기
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                최근에 서재를 찾은 날짜와 남겨 둔 짧은 문장을 돌아봅니다.
+                              </p>
+                            </div>
+                            {attendanceHistoryOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {attendanceHistoryOpen && (
+                            <div className="px-4 pb-4 pt-2 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                              {attendanceStats.recentEntries.length === 0 ? (
+                                <p className="text-[#949BA4]">아직 기록된 출석 이력이 없습니다.</p>
+                              ) : (
+                                attendanceStats.recentEntries.map((item) => (
+                                  <p key={item.dateKey} className="leading-relaxed">
+                                    · <code className="bg-[#1E1F22] px-1 rounded">{item.dateKey}</code>{' '}
+                                    {item.note ? `— “${item.note}”` : '— 남긴 한마디 없음'}
+                                  </p>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setAttendanceVisitorsOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                오늘 이 서재에 다녀간 분들 ({attendanceStats.checkedToday ? 1 : 0}명)
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                같은 서버에서 오늘 서재 출석 도장을 찍은 분들의 발자국입니다.
+                              </p>
+                            </div>
+                            {attendanceVisitorsOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {attendanceVisitorsOpen && (
+                            <div className="px-4 pb-4 pt-2 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                              {attendanceStats.todayRecord ? (
+                                <p>
+                                  1. @나 · {attendanceStats.todayRecord.checkedAt.split(' ')[1] ?? ''}
+                                  {attendanceStats.todayRecord.note
+                                    ? ` · “${attendanceStats.todayRecord.note}”`
+                                    : ''}
+                                </p>
+                              ) : (
+                                <p className="text-[#949BA4]">오늘 이 서재의 첫 번째 방문객이 되어 보세요.</p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-[#949BA4]">
+                      여백 · 하루의 틈에 조용히 찍어 두는 서재 도장
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <article className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-7 sm:p-9 space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B655E]">
+                    <span>여백 서재 출석부 · {attendanceStats.chapterTitle}</span>
+                    <span className="font-mono-code">{todayKey} KST</span>
+                  </div>
+
+                  <div>
+                    <h3 className="font-serif-kr text-2xl sm:text-3xl text-[#1C1917] font-normal">
+                      {attendanceStats.checkedToday
+                        ? '오늘의 서재에 도장을 찍었습니다'
+                        : '오늘의 출석 도장이 기다리고 있습니다'}
+                    </h3>
+                    <p className="text-xs text-[#6B655E] mt-2">
+                      누적 {attendanceStats.totalDays}일 · 연속 {attendanceStats.currentStreak}일째 ·
+                      최장 {attendanceStats.longestStreak}일 · 이번 달 {attendanceStats.monthDays}일
+                    </p>
+                  </div>
+
+                  <blockquote className="font-serif-kr text-base sm:text-lg leading-[1.8] text-[#1C1917] py-5 border-y border-[#E5DFD5]">
+                    “{attendanceStats.quote}”
+                  </blockquote>
+
+                  {/* 7-Day Vintage Stamp Board */}
+                  <div className="rounded-md border border-[#D6CEBE] bg-[#FBF7EE] p-5 space-y-4">
+                    <div className="flex items-center justify-between text-xs text-[#6B655E]">
+                      <span>최근 7일 출석 도장판</span>
+                      <span className="font-serif-latin tracking-widest text-[11px] text-[#A68A64]">
+                        YEOBAEK STAMP CARD
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-7 gap-2 text-center">
+                      {attendanceStats.recent7.map((day) => (
+                        <div key={day.dateKey} className="flex flex-col items-center gap-1.5">
+                          <div
+                            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center font-serif-kr text-xs transition-colors ${
+                              day.checked
+                                ? 'border-2 border-[#14532D] bg-[#EBF3ED] text-[#14532D]'
+                                : 'border border-dashed border-[#D6CEBE] bg-[#FBF9F5] text-[#A8A29E]'
+                            }`}
+                          >
+                            {day.checked ? '여백' : '·'}
+                          </div>
+                          <span className="text-xs text-[#1C1917]">{day.weekday}</span>
+                          <span className="text-[11px] text-[#6B655E] font-mono-code">
+                            {day.shortDate}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {attendanceStats.todayRecord?.note && (
+                    <div className="space-y-1 text-sm">
+                      <p className="text-xs text-[#6B655E]">오늘 남긴 한마디</p>
+                      <p className="text-[#1C1917]">“{attendanceStats.todayRecord.note}”</p>
+                    </div>
+                  )}
+
+                  {attendanceStats.recentEntries.length > 0 && (
+                    <div className="pt-4 border-t border-[#E5DFD5] space-y-2">
+                      <p className="text-xs text-[#6B655E]">최근 서재 발자국</p>
+                      <ul className="space-y-1.5 text-xs text-[#44403C]">
+                        {attendanceStats.recentEntries.map((item) => (
+                          <li key={item.dateKey} className="flex flex-wrap gap-2">
+                            <span className="font-mono-code text-[#6B655E]">{item.dateKey}</span>
+                            <span>{item.note ? `“${item.note}”` : '조용히 도장만 남김'}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </article>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Mode 4: /랭크 · /순위 (서재 랭크 카드) */}
+        {commandMode === 'rank' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-4 space-y-5">
+              <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
+                <div>
+                  <p className="text-xs text-[#6B655E]">/랭크 · /순위 · 고서 장서표 랭크 카드</p>
+                  <h3 className="font-serif-kr text-xl text-[#1C1917] mt-1">
+                    조용히 쌓이는 서재의 쪽수
+                  </h3>
+                  <p className="text-xs text-[#44403C] leading-[1.75] mt-2">
+                    서버 대화, 출석, 타로 뽑기, 책갈피 저장으로 쪽수가 누적됩니다. 실제 봇에서는
+                    프로필 아바타와 잉크 진행 바가 그려진 900×320 고서 장서표 PNG 랭크 카드를
+                    생성합니다.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="yeobaek-rank-name"
+                    className="block text-xs font-medium text-[#44403C]"
+                  >
+                    랭크 카드에 표시할 독자 이름
+                  </label>
+                  <input
+                    id="yeobaek-rank-name"
+                    type="text"
+                    maxLength={18}
+                    value={rankState.readerName}
+                    onChange={(e) =>
+                      setRankState((prev) => ({ ...prev, readerName: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F5] border border-[#D6CEBE] rounded-md text-[#1C1917] focus:outline-none focus:border-[#14532D]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addSimPages(12, 'message')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#14532D] text-[#FBF9F5] rounded-md hover:bg-[#0F3E21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    대화 +12쪽 체험
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addSimPages(30, 'attendance')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    출석 +30쪽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRankState({
+                        readerName: '여백의 독자',
+                        totalPages: 0,
+                        messageCount: 0,
+                        attendanceCount: 0,
+                        tarotCount: 0,
+                        bookmarkCount: 0,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-[#D6CEBE] text-[#44403C] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    초기화
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-[#E5DFD5] space-y-1 text-[11px] text-[#6B655E]">
+                  <p>· 서버 대화: 1분마다 8~14쪽 (조용히 자동 적립)</p>
+                  <p>· /출석: +30쪽 (연속 3일 이상 최대 +30쪽 보너스)</p>
+                  <p>· /오늘의카드 · /세장뽑기: +10~12쪽 / 책갈피: +15쪽</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-8 space-y-6">
+              {embedPreview ? (
+                <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6">
+                  <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
+                    <span className="font-semibold text-[#F2F3F5]">여백</span>
+                    <span>·</span>
+                    <span>APP</span>
+                    <span>·</span>
+                    <span>Components V2</span>
+                  </div>
+                  <div className="bg-[#2B2D31] rounded p-5 border border-[#3F4147] space-y-4">
+                    <div className="space-y-1">
+                      <p className="text-base font-semibold text-[#F2F3F5]">
+                        {rankState.readerName || '여백의 독자'}님의 서재 랭크 카드
+                      </p>
+                      <p className="text-xs text-[#949BA4]">
+                        서버 #{selfRankPosition}위 / {sampleLeaderboard.length}명 · 제{rankProgress.level}권 (
+                        {rankProgress.tierTitle}) · {rankProgress.currentPages.toLocaleString()} /{' '}
+                        {rankProgress.neededPages.toLocaleString()}쪽 ({rankProgress.progressPct}%)
+                      </p>
+                    </div>
+
+                    {/* Rendered Ex-Libris Rank Card Image Preview */}
+                    <ExLibrisRankCard
+                      readerName={rankState.readerName || '여백의 독자'}
+                      rankPosition={selfRankPosition}
+                      level={rankProgress.level}
+                      tierTitle={rankProgress.tierTitle}
+                      totalPages={rankState.totalPages}
+                      currentPages={rankProgress.currentPages}
+                      neededPages={rankProgress.neededPages}
+                      progressPct={rankProgress.progressPct}
+                      attendanceCount={rankState.attendanceCount}
+                      tarotCount={rankState.tarotCount}
+                      messageCount={rankState.messageCount}
+                    />
+
+                    {/* Components V2 Collapsible (type: 24) */}
+                    <div className="pt-3 border-t border-[#4E5058]">
+                      <div className="rounded border border-[#3F4147] bg-[#1E1F22]/75 divide-y divide-[#3F4147] overflow-hidden">
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setRankDetailOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                상세 독서 기록 · 쪽수 적립 기준 펼쳐 보기
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                대화, 출석, 타로, 책갈피 활동 내역과 쪽수 적립 안내를 확인합니다.
+                              </p>
+                            </div>
+                            {rankDetailOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {rankDetailOpen && (
+                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                              <p>
+                                · 현재 권수:{' '}
+                                <strong className="text-[#F2F3F5]">
+                                  제{rankProgress.level}권 ({rankProgress.tierTitle})
+                                </strong>
+                              </p>
+                              <p>
+                                · 누적 쪽수:{' '}
+                                <strong className="text-[#F2F3F5]">
+                                  {rankState.totalPages.toLocaleString()}쪽
+                                </strong>{' '}
+                                (다음 권까지{' '}
+                                {(rankProgress.neededPages - rankProgress.currentPages).toLocaleString()}쪽 남음)
+                              </p>
+                              <p>
+                                · 활동 내역: 대화 {rankState.messageCount}회 · 출석{' '}
+                                {rankState.attendanceCount}일 · 타로 {rankState.tarotCount}회 · 책갈피{' '}
+                                {rankState.bookmarkCount}건
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setRankBoardOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                이 서재 순위표 (상위 10명) 펼쳐 보기
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                같은 서재에서 함께 페이지를 채워 가는 독자들의 순위를 봅니다.
+                              </p>
+                            </div>
+                            {rankBoardOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {rankBoardOpen && (
+                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                              {sampleLeaderboard.map((entry, idx) => {
+                                const info = computeRankProgress(entry.pages);
+                                return (
+                                  <p key={`${entry.name}-${idx}`}>
+                                    <strong className="text-[#F2F3F5]">{idx + 1}위.</strong>{' '}
+                                    {entry.name}
+                                    {entry.isSelf ? ' (나)' : ''} — 제{info.level}권 · {info.tierTitle}{' '}
+                                    · <code className="bg-[#1E1F22] px-1 rounded">{entry.pages.toLocaleString()}쪽</code>
+                                  </p>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-[#949BA4]">
+                      여백 서재 랭크 · 누적 {rankState.totalPages.toLocaleString()}쪽 · {todayKey}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <ExLibrisRankCard
+                    readerName={rankState.readerName || '여백의 독자'}
+                    rankPosition={selfRankPosition}
+                    level={rankProgress.level}
+                    tierTitle={rankProgress.tierTitle}
+                    totalPages={rankState.totalPages}
+                    currentPages={rankProgress.currentPages}
+                    neededPages={rankProgress.neededPages}
+                    progressPct={rankProgress.progressPct}
+                    attendanceCount={rankState.attendanceCount}
+                    tarotCount={rankState.tarotCount}
+                    messageCount={rankState.messageCount}
+                  />
+
+                  <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#E5DFD5] pb-3">
+                      <p className="font-serif-kr text-lg text-[#1C1917]">이 서재의 독자 순위표 (/순위)</p>
+                      <span className="text-xs text-[#6B655E]">나의 자리 #{selfRankPosition}위</span>
+                    </div>
+                    <ul className="divide-y divide-[#F3EFE8] text-sm">
+                      {sampleLeaderboard.map((entry, idx) => {
+                        const info = computeRankProgress(entry.pages);
+                        return (
+                          <li
+                            key={`ed-lb-${entry.name}-${idx}`}
+                            className={`py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+                              entry.isSelf ? 'text-[#14532D] font-medium' : 'text-[#1C1917]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="font-mono-code text-xs text-[#6B655E] w-6">
+                                #{idx + 1}
+                              </span>
+                              <span>
+                                {entry.name}
+                                {entry.isSelf && (
+                                  <span className="ml-1.5 text-xs text-[#14532D]">(나)</span>
+                                )}
+                              </span>
+                              <span className="text-xs text-[#6B655E]">
+                                제{info.level}권 · {info.tierTitle}
+                              </span>
+                            </div>
+                            <span className="font-mono-code text-xs text-[#44403C]">
+                              {entry.pages.toLocaleString()}쪽
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Mode 5: /책갈피 */}
         {commandMode === 'bookmarks' && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5DFD5] pb-4">
@@ -1237,3 +2129,94 @@ function SingleReadingCard({
     </article>
   );
 }
+
+interface ExLibrisRankCardProps {
+  readerName: string;
+  rankPosition: number;
+  level: number;
+  tierTitle: string;
+  totalPages: number;
+  currentPages: number;
+  neededPages: number;
+  progressPct: number;
+  attendanceCount: number;
+  tarotCount: number;
+  messageCount: number;
+}
+
+function ExLibrisRankCard({
+  readerName,
+  rankPosition,
+  level,
+  tierTitle,
+  totalPages,
+  currentPages,
+  neededPages,
+  progressPct,
+  attendanceCount,
+  tarotCount,
+  messageCount,
+}: ExLibrisRankCardProps) {
+  const initial = readerName.trim().slice(0, 1) || '여';
+  const remaining = Math.max(0, neededPages - currentPages);
+
+  return (
+    <div className="rounded-md border-2 border-[#14532D] bg-[#FBF7EE] p-2 text-[#1C1917] shadow-xs">
+      <div className="border border-[#A68A64]/70 rounded-xs grid grid-cols-1 sm:grid-cols-12 overflow-hidden">
+        {/* Left Seal Column */}
+        <div className="sm:col-span-4 bg-[#F4EFE5] sm:border-r border-b sm:border-b-0 border-[#D6CEBE] p-5 flex flex-col items-center justify-center gap-3">
+          <div className="p-1 rounded-full border border-[#A68A64]/70">
+            <div className="w-20 h-20 rounded-full border-2 border-[#14532D] bg-[#EBF3ED] flex items-center justify-center font-serif-kr text-3xl text-[#14532D]">
+              {initial}
+            </div>
+          </div>
+          <p className="font-serif-kr text-sm text-[#14532D]">제{level}권</p>
+        </div>
+
+        {/* Right Editorial Metrics Column */}
+        <div className="sm:col-span-8 p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-serif-latin text-[10px] tracking-[0.18em] text-[#A68A64]">
+                YEOBAEK READING ROOM · EX-LIBRIS RANK
+              </p>
+              <span className="font-serif-latin text-base font-semibold text-[#14532D] shrink-0">
+                RANK #{rankPosition}
+              </span>
+            </div>
+
+            <p className="font-serif-kr text-2xl text-[#1C1917] leading-tight truncate">
+              {readerName}
+            </p>
+            <p className="text-xs font-medium text-[#14532D]">
+              제{level}권 · {tierTitle}
+            </p>
+            <p className="text-[11px] text-[#6B655E] pt-1">
+              누적 {totalPages.toLocaleString()}쪽 · 출석 {attendanceCount}일 · 타로 {tarotCount}회 · 대화{' '}
+              {messageCount}회
+            </p>
+          </div>
+
+          {/* Ink Fill Progress Bar */}
+          <div className="space-y-1.5 pt-2">
+            <div className="h-3.5 w-full rounded-full bg-[#EBE5DA] border border-[#D6CEBE] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#14532D] transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, progressPct))}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-mono-code text-[#1C1917]">
+                {currentPages.toLocaleString()} / {neededPages.toLocaleString()} 쪽
+              </span>
+              <span className="text-[#6B655E]">
+                다음 권까지 {remaining.toLocaleString()}쪽 ({progressPct}%)
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+

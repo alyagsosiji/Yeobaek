@@ -10,7 +10,7 @@ export const BOT_PY_CONTENT = `"""
 여백 (Yeobaek) — 문학 타로 디스코드 봇
 오늘의 문장 사이에 조용히 끼워 두는 타로 카드, 여백입니다.
 
-- 슬래시 명령어: /오늘의카드, /세장뽑기, /책갈피, /도움말
+- 슬래시 명령어: /오늘의카드, /세장뽑기, /출석, /랭크, /순위, /책갈피, /도움말
 - 봇주 전용 명령어: !버전, !여백 (GitHub 수동 동기화 & 안전 재시작)
 - 기존 .env 파일의 DISCORD_TOKEN 을 그대로 읽어 동작합니다.
 """
@@ -25,6 +25,7 @@ import json
 import os
 import random
 import sys
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,12 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
-from card_renderer import HAS_PIL, render_card_png_bytes
+from card_renderer import (
+    HAS_PIL,
+    render_attendance_stamp_png_bytes,
+    render_card_png_bytes,
+    render_rank_card_png_bytes,
+)
 from git_manager import get_version_report, perform_manual_update
 from storage import BookmarkStorage
 
@@ -120,6 +126,255 @@ ARCANA_SYMBOLISM: dict[str, str] = {
     "swords": "소드(바람)의 카드는 생각의 명료함, 고민을 가르는 기준, 그리고 스스로에게 건네는 정직한 언어와 맞닿아 있습니다.",
     "pentacles": "펜타클(대지)의 카드는 매일의 습관, 현실의 자리, 그리고 시간을 들여 차곡차곡 쌓아 올리는 단단한 결실을 뜻합니다.",
 }
+
+ATTENDANCE_CHAPTERS: list[tuple[int, str]] = [
+    (100, "오래된 서재의 벗"),
+    (60, "계절을 건너는 독자"),
+    (30, "한 달을 채운 기록자"),
+    (14, "조용한 서재의 단골"),
+    (7, "일주일의 책갈피"),
+    (3, "여백에 머무는 이"),
+    (1, "첫 장을 펼친 독자"),
+]
+
+ATTENDANCE_QUOTES: list[str] = [
+    "하루의 틈에 잠시 앉아 숨을 고르는 일만으로도, 오늘은 충분히 잘 지나가고 있습니다.",
+    "서두르지 않고 펼쳐 둔 한 페이지가 오늘의 마음을 조용히 지켜 줍니다.",
+    "어제의 문장을 다 읽지 못했어도 괜찮습니다. 오늘의 여백은 늘 새 종이로 열립니다.",
+    "작은 도장 하나가 쌓여, 어느 날 돌아보면 한 권의 조용한 계절이 되어 있습니다.",
+    "바쁜 하루 사이로 잠깐 고개를 들어 숨 쉬는 이 시간이 당신의 책갈피가 되기를 바랍니다.",
+    "큰 결심보다 매일 책상 앞에 잠시 머무는 다정한 습관이 마음을 오래 붙들어 줍니다.",
+    "아직 적히지 않은 오늘의 페이지에는 서두르지 않아도 될 만큼의 여백이 남아 있습니다.",
+    "고요히 문을 두드린 오늘의 발자국이, 내일의 당신에게 잔잔한 안부가 되어 줄 것입니다.",
+    "지나간 문장에 오래 머물지 않아도 됩니다. 지금 손끝에 닿은 오늘의 장만 천천히 읽어 보세요.",
+    "계절이 바뀌는 동안에도 변함없이 서재를 찾는 마음은 생각보다 단단합니다.",
+    "아무 일도 서두르지 않는 몇 분의 정적이, 하루 전체의 결을 부드럽게 바꾸어 놓습니다.",
+    "오늘 남긴 작은 발자국 하나가 언젠가 마음을 기대어 쉴 수 있는 페이지가 됩니다.",
+    "완벽하게 채우려 하지 않아도 좋습니다. 여백이 있어야 문장도 숨을 쉴 수 있으니까요.",
+    "잠시 멈춰 서서 오늘의 날짜를 확인하는 것만으로도 하루는 조금 더 선명해집니다.",
+    "조용히 켜 둔 책상 스탠드처럼, 오늘의 기록이 당신의 저녁을 은은히 비추길 바랍니다.",
+    "어제보다 조금 느려도 괜찮습니다. 오늘도 서재의 문을 열어 준 것만으로 충분합니다.",
+]
+
+ATTENDANCE_MILESTONES: dict[int, str] = {
+    3: "사흘째 서재에 발걸음을 남겨 주셨습니다. 조용한 습관의 첫 문장이 열렸습니다.",
+    7: "일주일의 여백이 고르게 이어졌습니다. 하루를 돌보는 다정한 리듬이 자리 잡았네요.",
+    14: "보름 가까운 날들을 차곡차곡 채워 오셨습니다. 서재가 한결 익숙해졌을 시간입니다.",
+    30: "서른 날의 도장이 한 권의 계절처럼 모였습니다. 오래 머물러 주셔서 고맙습니다.",
+    50: "쉰 번째 페이지에 조용히 책갈피가 꽂혔습니다. 꾸준한 호흡이 참 아름답습니다.",
+    100: "백 날의 여백이 쌓여 하나의 서재가 되었습니다. 오래된 벗처럼 늘 이 자리에 있겠습니다.",
+}
+
+
+def get_attendance_chapter(total_days: int) -> str:
+    for threshold, title in ATTENDANCE_CHAPTERS:
+        if total_days >= threshold:
+            return title
+    return "첫 장을 펼친 독자"
+
+
+def get_attendance_quote(date_key: str, user_id: int) -> str:
+    digest = int(hashlib.sha256(f"attendance:{date_key}:{user_id}:yeobaek".encode("utf-8")).hexdigest(), 16)
+    return ATTENDANCE_QUOTES[digest % len(ATTENDANCE_QUOTES)]
+
+
+def get_attendance_milestone_whisper(summary: dict[str, Any]) -> str | None:
+    if summary.get("already_checked"):
+        return None
+    streak = int(summary.get("current_streak", 0))
+    total = int(summary.get("total_days", 0))
+    if streak in ATTENDANCE_MILESTONES:
+        return ATTENDANCE_MILESTONES[streak]
+    if total in ATTENDANCE_MILESTONES:
+        return ATTENDANCE_MILESTONES[total]
+    return None
+
+
+def build_attendance_stamp_board_text(summary: dict[str, Any]) -> str:
+    recent_days = summary.get("recent_7_days", [])
+    strip = " · ".join(
+        f"{d['weekday']} {'●' if d['checked'] else '○'}"
+        for d in recent_days
+    )
+    detail_lines = [
+        f"• \`{d['short_date']} ({d['weekday']})\` — {'**도장 찍힘 (●)**' if d['checked'] else '비어 있는 여백 (○)'}"
+        for d in recent_days
+    ]
+    first_date = summary.get("first_date") or summary.get("date_key", "")
+    return (
+        f"**최근 7일 출석 도장판**\\n"
+        f"\`{strip}\`\\n\\n"
+        + "\\n".join(detail_lines)
+        + f"\\n\\n-# 최장 연속 출석 **{summary.get('longest_streak', 0)}일** · 이번 달 **{summary.get('month_days', 0)}일** · 첫 방문 **{first_date}**"
+    )
+
+
+def build_attendance_history_text(summary: dict[str, Any]) -> str:
+    entries = summary.get("recent_entries", [])
+    if not entries:
+        return "_아직 기록된 출석 이력이 없습니다._"
+    lines = ["**최근 서재 발자국 (최대 7건)**"]
+    for item in entries:
+        note = (item.get("note") or "").strip()
+        note_part = f" — “{note}”" if note else " — _남긴 한마디 없음_"
+        lines.append(f"• \`{item['date_key']}\` ({item['checked_at']}){note_part}")
+    return "\\n".join(lines)
+
+
+def build_attendance_guild_visitors_text(summary: dict[str, Any]) -> str:
+    visitors = summary.get("guild_today_visitors", [])
+    total = int(summary.get("guild_today_count", 0))
+    if not visitors or total <= 0:
+        return "_오늘 이 서재의 첫 번째 방문객이십니다._"
+    lines = [f"**오늘 이 서재에 다녀간 분들 (총 {total}명)**"]
+    for idx, v in enumerate(visitors, start=1):
+        time_only = str(v.get("checked_at", "")).split(" ")
+        hm = time_only[1] if len(time_only) >= 2 else ""
+        note = (v.get("note") or "").strip()
+        note_part = f" · “{note}”" if note else ""
+        lines.append(f"{idx}. <@{v['user_id']}> \`{hm}\`{note_part}")
+    if total > len(visitors):
+        lines.append(f"-# 외 {total - len(visitors)}명이 오늘 서재에 도장을 찍었습니다.")
+    return "\\n".join(lines)
+
+
+def build_attendance_embed(
+    summary: dict[str, Any],
+    chapter_title: str,
+    quote: str,
+    expanded: bool = False,
+) -> discord.Embed:
+    already = bool(summary.get("already_checked"))
+    title = (
+        "오늘은 이미 서재에 다녀가셨습니다"
+        if already
+        else "오늘의 서재에 도장을 찍었습니다"
+    )
+    today_note = (summary.get("today_note") or "").strip()
+    note_line = f"\\n\\n**오늘 남긴 한마디**\\n{today_note}" if today_note else ""
+    milestone = get_attendance_milestone_whisper(summary)
+    milestone_line = f"\\n\\n_{milestone}_" if milestone else ""
+
+    embed = discord.Embed(
+        title=title,
+        description=(
+            f"**{chapter_title}** · 누적 **{summary['total_days']}일** · 연속 **{summary['current_streak']}일째** · 이번 달 **{summary['month_days']}일**\\n\\n"
+            f"> {quote}{milestone_line}{note_line}"
+        ),
+        color=COLOR_PAPER if already else COLOR_UPRIGHT,
+    )
+    if expanded:
+        embed.add_field(
+            name="최근 7일 출석 도장판",
+            value=build_attendance_stamp_board_text(summary)[:1024],
+            inline=False,
+        )
+        embed.add_field(
+            name="최근 출석 기록",
+            value=build_attendance_history_text(summary)[:1024],
+            inline=False,
+        )
+    embed.set_footer(text=f"여백 서재 출석부 · {summary['date_key']} · KST 기준")
+    return embed
+
+
+RANK_TIERS: list[tuple[int, str]] = [
+    (40, "여백의 고전"),
+    (25, "달빛 아래 책장을 넘기는 이"),
+    (15, "오래된 서재의 사서"),
+    (10, "계절을 기록하는 문장가"),
+    (6, "조용한 서재의 단골"),
+    (3, "여백을 채우는 이"),
+    (1, "첫 페이지를 연 독자"),
+]
+
+
+def get_rank_tier_title(level: int) -> str:
+    for threshold, title in RANK_TIERS:
+        if level >= threshold:
+            return title
+    return "첫 페이지를 연 독자"
+
+
+def build_rank_detail_text(profile: dict[str, Any]) -> str:
+    remaining = max(0, int(profile["needed_pages"]) - int(profile["current_pages"]))
+    return (
+        f"**서재 독서 기록 상세**\\n"
+        f"• 현재 권수: **제{profile['level']}권 ({get_rank_tier_title(int(profile['level']))})**\\n"
+        f"• 누적 쪽수: **{profile['total_pages']:,}쪽** (다음 권까지 **{remaining:,}쪽** 남음)\\n"
+        f"• 활동 내역: 대화 **{profile['message_count']:,}회** · 출석 **{profile['attendance_count']:,}일** · "
+        f"타로 **{profile['tarot_count']:,}회** · 책갈피 **{profile['bookmark_count']:,}건**\\n\\n"
+        "**쪽수(경험치)가 조용히 쌓이는 순간**\\n"
+        "• 서버 대화: 1분마다 \`8~14쪽\`\\n"
+        "• \`/출석\` 서재 도장: \`+30쪽\` (연속 출석 시 최대 \`+30쪽\` 추가)\\n"
+        "• \`/오늘의카드\` · \`/세장뽑기\`: \`+10~12쪽\` (3분 쿨다운)\\n"
+        "• 책갈피 저장: \`+15쪽\`"
+    )
+
+
+def build_leaderboard_text(
+    entries: list[dict[str, Any]],
+    *,
+    viewer_id: int | None = None,
+    viewer_profile: dict[str, Any] | None = None,
+) -> str:
+    if not entries:
+        return "_아직 이 서재에 쌓인 독서 기록이 없습니다. 대화나 \`/출석\`, \`/오늘의카드\` 로 첫 쪽을 채워 보세요._"
+
+    lines = ["**이 서재의 독자 순위표 (상위 10명)**"]
+    for idx, row in enumerate(entries, start=1):
+        uid = int(row["user_id"])
+        lv = int(row["level"])
+        tier = get_rank_tier_title(lv)
+        marker = " **(나)**" if (viewer_id is not None and uid == viewer_id) else ""
+        lines.append(
+            f"**{idx}위.** <@{uid}>{marker} — 제{lv}권 · {tier} · \`{int(row['total_pages']):,}쪽\`"
+        )
+
+    if viewer_profile and int(viewer_profile.get("rank_position", 0)) > len(entries):
+        v_lv = int(viewer_profile["level"])
+        lines.append(
+            f"\\n-# 나의 현재 자리: **{viewer_profile['rank_position']}위 / {viewer_profile['total_members']}명** "
+            f"(제{v_lv}권 · {int(viewer_profile['total_pages']):,}쪽)"
+        )
+    return "\\n".join(lines)
+
+
+def build_rank_embed(
+    profile: dict[str, Any],
+    reader_name: str,
+    leaderboard: list[dict[str, Any]],
+    expanded: bool = False,
+) -> discord.Embed:
+    lv = int(profile["level"])
+    tier = get_rank_tier_title(lv)
+    rank_label = (
+        f"서버 #{profile['rank_position']}위 / {profile['total_members']}명"
+        if int(profile.get("total_members", 0)) > 0
+        else "개인 서재 기록"
+    )
+    embed = discord.Embed(
+        title=f"{reader_name}님의 서재 랭크 카드",
+        description=(
+            f"**{rank_label}** · **제{lv}권 ({tier})**\\n"
+            f"진행도: \`{profile['current_pages']:,} / {profile['needed_pages']:,}쪽 ({profile['progress_pct']}%)\` · "
+            f"누적 \`{profile['total_pages']:,}쪽\`"
+        ),
+        color=COLOR_UPRIGHT,
+    )
+    if expanded:
+        embed.add_field(
+            name="상세 독서 기록",
+            value=build_rank_detail_text(profile)[:1024],
+            inline=False,
+        )
+        embed.add_field(
+            name="서재 순위표",
+            value=build_leaderboard_text(leaderboard, viewer_id=int(profile["user_id"]))[:1024],
+            inline=False,
+        )
+    embed.set_footer(text=f"여백 서재 랭크 · {get_kst_date_key()}")
+    return embed
 
 HAS_COMPONENTS_V2 = (
     hasattr(discord.ui, "LayoutView")
@@ -371,11 +626,121 @@ class BookmarkMemoModal(discord.ui.Modal, title="책갈피에 한 줄 기록 남
             cards=self.cards_payload,
             memo=memo_text,
         )
+        guild_id = interaction.guild_id or 0
+        reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+        await self.storage.add_rank_pages(
+            guild_id=guild_id,
+            user_id=interaction.user.id,
+            display_name=reader_name,
+            delta_pages=15,
+            source="bookmark",
+        )
         memo_preview = f"\\n> {memo_text}" if memo_text else ""
         await interaction.response.send_message(
-            f"책갈피 #{saved_id} 에 조용히 끼워 두었습니다.{memo_preview}",
+            f"책갈피 #{saved_id} 에 조용히 끼워 두었습니다. (+15쪽 기록){memo_preview}",
             ephemeral=True,
         )
+
+
+class AttendanceNoteModal(discord.ui.Modal, title="오늘 출석부에 한마디 남기기"):
+    note_input = discord.ui.TextInput(
+        label="오늘의 마음 한 줄 (선택, 최대 80자)",
+        style=discord.TextStyle.short,
+        placeholder="예: 따뜻한 차 한 잔과 함께 하루를 천천히 시작해 봅니다.",
+        required=False,
+        max_length=80,
+    )
+
+    def __init__(
+        self,
+        storage: BookmarkStorage,
+        date_key: str,
+        initial_note: str = "",
+    ) -> None:
+        super().__init__()
+        self.storage = storage
+        self.date_key = date_key
+        if initial_note:
+            self.note_input.default = initial_note
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        note_text = (self.note_input.value or "").strip()
+        updated = await self.storage.update_attendance_note(
+            user_id=interaction.user.id,
+            date_key=self.date_key,
+            note=note_text,
+        )
+        if not updated:
+            await interaction.response.send_message(
+                "오늘 출석 기록을 찾지 못했습니다. 먼저 \`/출석\` 으로 도장을 찍어 주세요.",
+                ephemeral=True,
+            )
+            return
+        if note_text:
+            await interaction.response.send_message(
+                f"오늘({self.date_key}) 출석부에 한마디를 적어 두었습니다.\\n> {note_text}",
+                ephemeral=True,
+            )
+        else:
+            await interaction.response.send_message(
+                f"오늘({self.date_key}) 출석부의 한마디를 비워 여백으로 남겨 두었습니다.",
+                ephemeral=True,
+            )
+
+
+class AttendanceFallbackView(discord.ui.View):
+    """discord.py 2.6 미만 환경용 /출석 폴백 뷰"""
+
+    def __init__(
+        self,
+        storage: BookmarkStorage,
+        author_id: int,
+        summary: dict[str, Any],
+        chapter_title: str,
+        quote: str,
+    ) -> None:
+        super().__init__(timeout=600)
+        self.storage = storage
+        self.author_id = author_id
+        self.summary = summary
+        self.chapter_title = chapter_title
+        self.quote = quote
+        self.expanded = False
+
+    @discord.ui.button(label="7일 도장판 펼치기", style=discord.ButtonStyle.primary)
+    async def toggle_board(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.expanded = not self.expanded
+        button.label = "7일 도장판 접기" if self.expanded else "7일 도장판 펼치기"
+        embed = build_attendance_embed(
+            self.summary,
+            self.chapter_title,
+            self.quote,
+            expanded=self.expanded,
+        )
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @discord.ui.button(label="오늘의 한마디 남기기", style=discord.ButtonStyle.secondary)
+    async def edit_note(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "도장을 찍은 본인만 출석부 한마디를 적을 수 있어요.",
+                ephemeral=True,
+            )
+            return
+        modal = AttendanceNoteModal(
+            storage=self.storage,
+            date_key=self.summary["date_key"],
+            initial_note=self.summary.get("today_note", ""),
+        )
+        await interaction.response.send_modal(modal)
 
 
 class SaveBookmarkView(discord.ui.View):
@@ -790,6 +1155,36 @@ if HAS_COMPONENTS_V2:
                     ],
                 ),
                 build_collapsible_item(
+                    label="서재 출석부 (/출석) 이용 방법",
+                    description="하루 한 번 조용히 도장을 찍고 7일 도장판과 칭호를 쌓아 갑니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                "• \`/출석\` 을 실행하면 한국 시간(KST) 기준으로 하루 한 번 서재 도장이 찍히며, 짧은 문학 문장과 누적·연속 출석 기록이 함께 열립니다.\\n"
+                                "• 출석 카드 아래 접기 영역에서 **최근 7일 출석 도장판 이미지**, **최근 출석 기록**, **오늘 이 서재에 다녀간 분들**을 조용히 펼쳐 볼 수 있습니다.\\n"
+                                "• 선택 옵션 \`한마디\` 또는 **오늘의 한마디 남기기** 버튼으로 그날의 짧은 메모를 함께 남길 수 있습니다."
+                            ),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label="서재 랭크 카드 (/랭크 · /순위) 안내",
+                    description="대화, 출석, 타로 뽑기로 쪽수를 모아 나만의 랭크 카드를 채워 갑니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": (
+                                "• \`/랭크\` 를 실행하면 프로필 이미지, 서버 순위, 현재 권수(레벨), 칭호, 잉크 진행 바가 담긴 **여백 서재 랭크 카드 이미지**가 생성됩니다.\\n"
+                                "• 서버 대화(1분마다 8~14쪽), \`/출석\`(+30쪽+연속 보너스), 타로 뽑기(+10~12쪽), 책갈피 저장(+15쪽)으로 조용히 쪽수가 쌓입니다.\\n"
+                                "• \`/순위\` 또는 랭크 카드 아래 접기 영역에서 이 서버의 상위 독자 순위표를 펼쳐 볼 수 있습니다."
+                            ),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
                     label="책갈피 저장 및 한 줄 기록 방법",
                     description="마음에 남은 문장을 개인 책갈피에 끼워 두고 언제든 다시 읽습니다.",
                     expanded=False,
@@ -851,6 +1246,9 @@ if HAS_COMPONENTS_V2:
                     "**슬래시 명령어**\\n"
                     "• \`/오늘의카드\` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\\n"
                     "• \`/세장뽑기\` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\\n"
+                    "• \`/출석\` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\\n"
+                    "• \`/랭크\` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\\n"
+                    "• \`/순위\` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\\n"
                     "• \`/책갈피\` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\\n"
                     "• \`/도움말\` — 명령어와 이용 안내 다시 보기"
                 ),
@@ -898,11 +1296,536 @@ if HAS_COMPONENTS_V2:
                     "**슬래시 명령어**\\n"
                     "• \`/오늘의카드\` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\\n"
                     "• \`/세장뽑기\` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\\n"
+                    "• \`/출석\` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\\n"
+                    "• \`/랭크\` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\\n"
+                    "• \`/순위\` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\\n"
                     "• \`/책갈피\` — 내가 저장한 카드와 한 줄 기록 열람 · 수정 · 삭제\\n"
                     "• \`/도움말\` — 명령어와 이용 안내 다시 보기"
                     f"{owner_line}"
                 ),
                 discord.ui.TextDisplay(f"-# 여백 · {deck_count}장 문학 타로 덱 · {get_kst_date_key()}"),
+                accent_colour=COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+    class AttendanceCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /출석 서재 출석부 뷰"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            summary: dict[str, Any],
+            chapter_title: str,
+            quote: str,
+            image_filename: str | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.summary = summary
+            self.chapter_title = chapter_title
+            self.quote = quote
+            self.image_filename = image_filename
+            self.collapsible_placement = collapsible_placement
+
+            already = bool(summary.get("already_checked"))
+            headline = (
+                "오늘은 이미 서재에 다녀가셨습니다"
+                if already
+                else "오늘의 서재에 도장을 찍었습니다"
+            )
+            milestone = get_attendance_milestone_whisper(summary)
+            milestone_block = f"\\n\\n_{milestone}_" if milestone else ""
+            today_note = (summary.get("today_note") or "").strip()
+            note_block = f"\\n\\n**오늘 남긴 한마디**\\n> {today_note}" if today_note else ""
+
+            board_components: list[dict[str, Any]] = [
+                {
+                    "type": 10,
+                    "content": build_attendance_stamp_board_text(summary),
+                }
+            ]
+            if image_filename:
+                board_components.append(
+                    {
+                        "type": 12,
+                        "items": [
+                            {
+                                "media": {"url": f"attachment://{image_filename}"},
+                                "description": f"여백 서재 출석 도장판 ({summary['date_key']})",
+                            }
+                        ],
+                    }
+                )
+
+            collapsible_items: list[dict[str, Any]] = [
+                build_collapsible_item(
+                    label="최근 7일 출석 도장판 펼쳐 보기",
+                    description="지난 일주일의 발자국 도장판과 최장 연속 출석 기록을 확인합니다.",
+                    expanded=False,
+                    components=board_components,
+                ),
+                build_collapsible_item(
+                    label="최근 출석 기록 · 한마디 펼쳐 보기",
+                    description="최근에 서재를 찾은 날짜와 남겨 둔 짧은 문장을 돌아봅니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_attendance_history_text(summary),
+                        }
+                    ],
+                ),
+            ]
+
+            if int(summary.get("guild_today_count", 0)) > 0:
+                collapsible_items.append(
+                    build_collapsible_item(
+                        label=f"오늘 이 서재에 다녀간 분들 ({summary['guild_today_count']}명)",
+                        description="같은 서버에서 오늘 서재 출석 도장을 찍은 분들의 발자국입니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 10,
+                                "content": build_attendance_guild_visitors_text(summary),
+                            }
+                        ],
+                    )
+                )
+
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            note_btn = ActionButton(
+                label="오늘의 한마디 고치기" if today_note else "오늘의 한마디 남기기",
+                style=discord.ButtonStyle.secondary,
+                handler=self._on_edit_note,
+            )
+            row = discord.ui.ActionRow()
+            row.add_item(note_btn)
+
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {headline}\\n"
+                    f"-# 여백 서재 출석부 · {summary['date_key']} · {chapter_title}\\n\\n"
+                    f"> {quote}{milestone_block}\\n\\n"
+                    f"누적 **{summary['total_days']}일** · 연속 **{summary['current_streak']}일째** · 이번 달 **{summary['month_days']}일**"
+                    f"{note_block}"
+                ),
+                row,
+                discord.ui.TextDisplay("-# 여백 · 하루의 틈에 조용히 찍어 두는 서재 도장"),
+                accent_colour=COLOR_PAPER if already else COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement=self.collapsible_placement,
+            )
+
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            item: discord.ui.Item[Any],
+        ) -> None:
+            print(f"[여백] AttendanceCollapsibleV2View 오류 ({type(error).__name__}): {error}")
+            traceback.print_exc()
+            await _send_ephemeral_error(
+                interaction,
+                f"출석부를 처리하는 중 오류가 발생했습니다: \`{type(error).__name__}: {error}\`",
+            )
+
+        async def _on_edit_note(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "도장을 찍은 본인만 출석부 한마디를 적을 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+            modal = AttendanceNoteModal(
+                storage=self.storage,
+                date_key=self.summary["date_key"],
+                initial_note=self.summary.get("today_note", ""),
+            )
+            await interaction.response.send_modal(modal)
+
+    class AttendanceV2View(discord.ui.LayoutView):
+        """Collapsible 미지원 클라이언트/API 폴백용 /출석 V2 뷰"""
+
+        def __init__(
+            self,
+            storage: BookmarkStorage,
+            author_id: int,
+            summary: dict[str, Any],
+            chapter_title: str,
+            quote: str,
+            reader_name: str = "",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.storage = storage
+            self.author_id = author_id
+            self.summary = summary
+            self.chapter_title = chapter_title
+            self.quote = quote
+            self.reader_name = reader_name
+            self.show_board = False
+            self.show_history = False
+            self.image_filename = f"attendance_{summary['date_key']}.png"
+            self._cached_png: bytes | None = None
+            self._render()
+
+        def _build_attachments_sync(self) -> list[discord.File]:
+            if not self.show_board or not HAS_PIL:
+                return []
+            if self._cached_png is None:
+                self._cached_png = render_attendance_stamp_png_bytes(
+                    self.summary,
+                    self.chapter_title,
+                    reader_name=self.reader_name,
+                )
+            return [discord.File(io.BytesIO(self._cached_png), filename=self.image_filename)]
+
+        def _render(self) -> None:
+            self.clear_items()
+            already = bool(self.summary.get("already_checked"))
+            headline = (
+                "오늘은 이미 서재에 다녀가셨습니다"
+                if already
+                else "오늘의 서재에 도장을 찍었습니다"
+            )
+            today_note = (self.summary.get("today_note") or "").strip()
+            note_block = f"\\n\\n**오늘 남긴 한마디**\\n> {today_note}" if today_note else ""
+
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {headline}\\n"
+                    f"-# 여백 서재 출석부 · {self.summary['date_key']} · {self.chapter_title}\\n\\n"
+                    f"> {self.quote}\\n\\n"
+                    f"누적 **{self.summary['total_days']}일** · 연속 **{self.summary['current_streak']}일째** · 이번 달 **{self.summary['month_days']}일**"
+                    f"{note_block}"
+                )
+            ]
+            if self.show_board:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.TextDisplay(build_attendance_stamp_board_text(self.summary)),
+                    ]
+                )
+                if HAS_PIL:
+                    items.append(
+                        discord.ui.MediaGallery(
+                            discord.MediaGalleryItem(
+                                f"attachment://{self.image_filename}",
+                                description=f"여백 서재 출석 도장판 ({self.summary['date_key']})",
+                            )
+                        )
+                    )
+            if self.show_history:
+                items.extend(
+                    [
+                        discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                        discord.ui.TextDisplay(build_attendance_history_text(self.summary)),
+                    ]
+                )
+
+            row = discord.ui.ActionRow()
+            row.add_item(
+                ActionButton(
+                    label="도장판 접기" if self.show_board else "7일 도장판 펼치기",
+                    style=discord.ButtonStyle.secondary if self.show_board else discord.ButtonStyle.primary,
+                    handler=self._on_toggle_board,
+                )
+            )
+            row.add_item(
+                ActionButton(
+                    label="기록 접기" if self.show_history else "최근 기록 펼치기",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_toggle_history,
+                )
+            )
+            row.add_item(
+                ActionButton(
+                    label="오늘의 한마디 고치기" if today_note else "오늘의 한마디 남기기",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_edit_note,
+                )
+            )
+
+            items.extend(
+                [
+                    row,
+                    discord.ui.TextDisplay("-# 여백 · 하루의 틈에 조용히 찍어 두는 서재 도장"),
+                ]
+            )
+            container = discord.ui.Container(
+                *items,
+                accent_colour=COLOR_PAPER if already else COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        async def _on_toggle_board(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
+            self.show_board = not self.show_board
+            files = await asyncio.to_thread(self._build_attachments_sync)
+            self._render()
+            await interaction.edit_original_response(view=self, attachments=files)
+
+        async def _on_toggle_history(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
+            self.show_history = not self.show_history
+            files = await asyncio.to_thread(self._build_attachments_sync)
+            self._render()
+            await interaction.edit_original_response(view=self, attachments=files)
+
+        async def _on_edit_note(self, interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.author_id:
+                await interaction.response.send_message(
+                    "도장을 찍은 본인만 출석부 한마디를 적을 수 있어요.",
+                    ephemeral=True,
+                )
+                return
+            modal = AttendanceNoteModal(
+                storage=self.storage,
+                date_key=self.summary["date_key"],
+                initial_note=self.summary.get("today_note", ""),
+            )
+            await interaction.response.send_modal(modal)
+
+    class RankCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /랭크 서재 랭크 카드 뷰"""
+
+        def __init__(
+            self,
+            profile: dict[str, Any],
+            reader_name: str,
+            leaderboard: list[dict[str, Any]],
+            image_filename: str | None = None,
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=600)
+            self.profile = profile
+            self.reader_name = reader_name
+            self.leaderboard = leaderboard
+            self.image_filename = image_filename
+            self.collapsible_placement = collapsible_placement
+
+            lv = int(profile["level"])
+            tier = get_rank_tier_title(lv)
+            rank_label = (
+                f"서버 #{profile['rank_position']}위 / {profile['total_members']}명"
+                if int(profile.get("total_members", 0)) > 0
+                else "개인 서재 기록"
+            )
+
+            collapsible_items = [
+                build_collapsible_item(
+                    label="상세 독서 기록 · 쪽수 적립 기준 펼쳐 보기",
+                    description="대화, 출석, 타로, 책갈피 활동 내역과 쪽수 적립 안내를 확인합니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_rank_detail_text(profile),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label="이 서재 순위표 (상위 10명) 펼쳐 보기",
+                    description="같은 서재에서 함께 페이지를 채워 가는 독자들의 순위를 봅니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_leaderboard_text(
+                                leaderboard,
+                                viewer_id=int(profile["user_id"]),
+                                viewer_profile=profile,
+                            ),
+                        }
+                    ],
+                ),
+            ]
+            self._collapsible_payload = build_collapsible_component(collapsible_items)
+
+            container_items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {reader_name}님의 서재 랭크 카드\\n"
+                    f"-# {rank_label} · 제{lv}권 ({tier}) · {profile['current_pages']:,} / {profile['needed_pages']:,}쪽 ({profile['progress_pct']}%)"
+                )
+            ]
+            if image_filename:
+                container_items.append(
+                    discord.ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            f"attachment://{image_filename}",
+                            description=f"{reader_name}님의 여백 서재 랭크 카드 (제{lv}권)",
+                        )
+                    )
+                )
+            container_items.append(
+                discord.ui.TextDisplay(
+                    f"-# 여백 서재 랭크 · 누적 {profile['total_pages']:,}쪽 · {get_kst_date_key()}"
+                )
+            )
+            container = discord.ui.Container(*container_items, accent_colour=COLOR_UPRIGHT)
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            if self.collapsible_placement == "inside_container":
+                result = [dict(comp) for comp in base_payload]
+                for comp in result:
+                    if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                        children = list(comp["components"])
+                        insert_idx = max(0, len(children) - 1)
+                        children.insert(insert_idx, self._collapsible_payload)
+                        children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                        comp["components"] = children
+                        return result
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement="top_level",
+            )
+
+    class RankV2View(discord.ui.LayoutView):
+        """Collapsible 미지원 환경 폴백용 /랭크 V2 뷰"""
+
+        def __init__(
+            self,
+            profile: dict[str, Any],
+            reader_name: str,
+            leaderboard: list[dict[str, Any]],
+            image_filename: str | None = None,
+        ) -> None:
+            super().__init__(timeout=600)
+            lv = int(profile["level"])
+            tier = get_rank_tier_title(lv)
+            items: list[Any] = [
+                discord.ui.TextDisplay(
+                    f"### {reader_name}님의 서재 랭크 카드\\n"
+                    f"-# 서버 #{profile['rank_position']}위 · 제{lv}권 ({tier}) · {profile['current_pages']:,} / {profile['needed_pages']:,}쪽"
+                ),
+            ]
+            if image_filename:
+                items.append(
+                    discord.ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            f"attachment://{image_filename}",
+                            description=f"{reader_name}님의 여백 서재 랭크 카드",
+                        )
+                    )
+                )
+            items.extend(
+                [
+                    discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                    discord.ui.TextDisplay(build_rank_detail_text(profile)),
+                    discord.ui.TextDisplay(f"-# 여백 서재 랭크 · {get_kst_date_key()}"),
+                ]
+            )
+            self.add_item(discord.ui.Container(*items, accent_colour=COLOR_UPRIGHT))
+
+    class LeaderboardCollapsibleV2View(discord.ui.LayoutView):
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /순위 뷰"""
+
+        def __init__(
+            self,
+            guild_name: str,
+            entries: list[dict[str, Any]],
+            viewer_id: int,
+            viewer_profile: dict[str, Any],
+            collapsible_placement: str = "inside_container",
+        ) -> None:
+            super().__init__(timeout=300)
+            self.collapsible_placement = collapsible_placement
+            self._collapsible_payload = build_collapsible_component(
+                [
+                    build_collapsible_item(
+                        label="쪽수(경험치) 적립 및 서재 칭호 안내",
+                        description="대화, 출석, 타로, 책갈피를 통해 천천히 권수가 올라갑니다.",
+                        expanded=False,
+                        components=[
+                            {
+                                "type": 10,
+                                "content": (
+                                    "**쪽수 적립 기준**\\n"
+                                    "• 서버 대화: 1분마다 \`8~14쪽\`\\n"
+                                    "• \`/출석\`: \`+30쪽\` (연속 출석 시 최대 \`+30쪽\` 보너스)\\n"
+                                    "• \`/오늘의카드\` · \`/세장뽑기\`: \`+10~12쪽\` (3분 쿨다운)\\n"
+                                    "• 책갈피 저장: \`+15쪽\`\\n\\n"
+                                    "**서재 칭호 단계**\\n"
+                                    "제1권 첫 페이지를 연 독자 → 제3권 여백을 채우는 이 → 제6권 조용한 서재의 단골 → "
+                                    "제10권 계절을 기록하는 문장가 → 제15권 오래된 서재의 사서 → 제25권 달빛 아래 책장을 넘기는 이 → 제40권 여백의 고전"
+                                ),
+                            }
+                        ],
+                    )
+                ]
+            )
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {guild_name} — 여백 서재 순위표\\n"
+                    f"-# 조용히 책장을 넘기며 쌓아 올린 독자들의 기록 · {get_kst_date_key()}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    build_leaderboard_text(
+                        entries,
+                        viewer_id=viewer_id,
+                        viewer_profile=viewer_profile,
+                    )
+                ),
+                discord.ui.TextDisplay("-# /랭크 로 나만의 서재 랭크 카드 이미지를 펼쳐 볼 수 있습니다."),
+                accent_colour=COLOR_UPRIGHT,
+            )
+            self.add_item(container)
+
+        def to_components(self) -> list[dict[str, Any]]:
+            base_payload = super().to_components()
+            if self.collapsible_placement == "inside_container":
+                result = [dict(comp) for comp in base_payload]
+                for comp in result:
+                    if comp.get("type") == 17 and isinstance(comp.get("components"), list):
+                        children = list(comp["components"])
+                        insert_idx = max(0, len(children) - 1)
+                        children.insert(insert_idx, self._collapsible_payload)
+                        children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
+                        comp["components"] = children
+                        return result
+            return inject_collapsible_into_v2_payload(
+                base_payload,
+                self._collapsible_payload,
+                placement="top_level",
+            )
+
+    class LeaderboardFallbackV2View(discord.ui.LayoutView):
+        def __init__(
+            self,
+            guild_name: str,
+            entries: list[dict[str, Any]],
+            viewer_id: int,
+            viewer_profile: dict[str, Any],
+        ) -> None:
+            super().__init__(timeout=300)
+            container = discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {guild_name} — 여백 서재 순위표\\n"
+                    f"-# {get_kst_date_key()}"
+                ),
+                discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+                discord.ui.TextDisplay(
+                    build_leaderboard_text(
+                        entries,
+                        viewer_id=viewer_id,
+                        viewer_profile=viewer_profile,
+                    )
+                ),
                 accent_colour=COLOR_UPRIGHT,
             )
             self.add_item(container)
@@ -1398,6 +2321,8 @@ class YeobaekBot(commands.Bot):
         self.storage = BookmarkStorage(db_path)
         self.started_at = get_kst_now()
         self.status_index = 0
+        self._chat_xp_cooldowns: dict[tuple[int, int], float] = {}
+        self._tarot_xp_cooldowns: dict[tuple[int, int], float] = {}
 
         owner_raw = os.getenv("OWNER_ID", "").strip()
         self.explicit_owner_ids: set[int] = set()
@@ -1411,6 +2336,47 @@ class YeobaekBot(commands.Bot):
         if user.id in self.explicit_owner_ids:
             return True
         return await self.is_owner(user)
+
+    async def award_tarot_pages(self, interaction: discord.Interaction, amount: int) -> None:
+        guild_id = interaction.guild_id or 0
+        key = (guild_id, interaction.user.id)
+        now_ts = time.monotonic()
+        if now_ts - self._tarot_xp_cooldowns.get(key, 0.0) < 180.0:
+            return
+        self._tarot_xp_cooldowns[key] = now_ts
+        reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+        try:
+            await self.storage.add_rank_pages(
+                guild_id=guild_id,
+                user_id=interaction.user.id,
+                display_name=reader_name,
+                delta_pages=amount,
+                source="tarot",
+            )
+        except Exception as exc:
+            print(f"[여백] 타로 쪽수 적립 생략: {exc}")
+
+    async def on_message(self, message: discord.Message) -> None:
+        if not message.author.bot:
+            content = (message.content or "").strip()
+            if message.guild is not None and content and not content.startswith("!"):
+                key = (message.guild.id, message.author.id)
+                now_ts = time.monotonic()
+                if now_ts - self._chat_xp_cooldowns.get(key, 0.0) >= 60.0:
+                    self._chat_xp_cooldowns[key] = now_ts
+                    reader_name = getattr(message.author, "display_name", "") or message.author.name
+                    gain = random.randint(8, 14)
+                    try:
+                        await self.storage.add_rank_pages(
+                            guild_id=message.guild.id,
+                            user_id=message.author.id,
+                            display_name=reader_name,
+                            delta_pages=gain,
+                            source="message",
+                        )
+                    except Exception as exc:
+                        print(f"[여백] 대화 쪽수 적립 생략: {exc}")
+        await self.process_commands(message)
 
     async def setup_hook(self) -> None:
         await self.storage.init_db()
@@ -1547,6 +2513,7 @@ async def slash_daily_card(
             "question": orientation["question"],
         }
     ]
+    await bot.award_tarot_pages(interaction, 10)
     if HAS_COMPONENTS_V2:
         await interaction.response.defer()
         image_filename: str | None = None
@@ -1620,6 +2587,7 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
                 "question": orientation["question"],
             }
         )
+    await bot.award_tarot_pages(interaction, 12)
     if HAS_COMPONENTS_V2:
         await interaction.response.defer()
         image_filenames: list[str] = []
@@ -1697,6 +2665,217 @@ async def slash_bookmarks(
     await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
 
 
+@bot.tree.command(name="출석", description="오늘의 서재에 도장을 찍고, 출석 기록과 조용한 문장을 받습니다.")
+@app_commands.describe(한마디="오늘 출석부에 함께 남겨 둘 짧은 한 줄 (선택, 최대 80자)")
+async def slash_attendance(
+    interaction: discord.Interaction,
+    한마디: str | None = None,
+) -> None:
+    date_key = get_kst_date_key()
+    guild_id = interaction.guild_id or 0
+    clean_note = (한마디 or "").strip()[:80]
+    reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+
+    summary = await bot.storage.record_attendance(
+        user_id=interaction.user.id,
+        guild_id=guild_id,
+        date_key=date_key,
+        note=clean_note,
+    )
+    if not summary.get("already_checked"):
+        streak_bonus = min(int(summary.get("current_streak", 1)) * 3, 30) if int(summary.get("current_streak", 1)) >= 3 else 0
+        await bot.storage.add_rank_pages(
+            guild_id=guild_id,
+            user_id=interaction.user.id,
+            display_name=reader_name,
+            delta_pages=30 + streak_bonus,
+            source="attendance",
+        )
+    chapter_title = get_attendance_chapter(int(summary["total_days"]))
+    quote = get_attendance_quote(date_key, interaction.user.id)
+
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer()
+        image_filename: str | None = None
+        raw_files: list[tuple[str, bytes]] = []
+        if HAS_PIL:
+            image_filename = f"attendance_{date_key}.png"
+            png_bytes = await asyncio.to_thread(
+                render_attendance_stamp_png_bytes,
+                summary,
+                chapter_title,
+                reader_name,
+            )
+            raw_files.append((image_filename, png_bytes))
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: AttendanceCollapsibleV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                summary=summary,
+                chapter_title=chapter_title,
+                quote=quote,
+                image_filename=image_filename,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: AttendanceV2View(
+                storage=bot.storage,
+                author_id=interaction.user.id,
+                summary=summary,
+                chapter_title=chapter_title,
+                quote=quote,
+                reader_name=reader_name,
+            ),
+        )
+    else:
+        embed = build_attendance_embed(summary, chapter_title, quote, expanded=False)
+        view = AttendanceFallbackView(
+            storage=bot.storage,
+            author_id=interaction.user.id,
+            summary=summary,
+            chapter_title=chapter_title,
+            quote=quote,
+        )
+        await interaction.response.send_message(embed=embed, view=view)
+
+
+@bot.tree.command(name="랭크", description="서재 랭크 카드(이미지)와 현재 권수·쪽수·서버 순위를 펼쳐 봅니다.")
+@app_commands.describe(대상="랭크 카드를 확인할 독자 (비워 두면 본인의 랭크 카드를 봅니다)")
+async def slash_rank(
+    interaction: discord.Interaction,
+    대상: discord.Member | None = None,
+) -> None:
+    target = 대상 or interaction.user
+    if target.bot:
+        await interaction.response.send_message(
+            "봇은 서재 랭크 카드를 보유하지 않습니다.",
+            ephemeral=True,
+        )
+        return
+
+    guild_id = interaction.guild_id or 0
+    reader_name = getattr(target, "display_name", "") or target.name
+    profile = await bot.storage.get_rank_profile(
+        guild_id=guild_id,
+        user_id=target.id,
+        display_name=reader_name,
+    )
+    leaderboard = await bot.storage.get_leaderboard(guild_id=guild_id, limit=10)
+    tier_title = get_rank_tier_title(int(profile["level"]))
+
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer()
+        image_filename: str | None = None
+        raw_files: list[tuple[str, bytes]] = []
+        if HAS_PIL:
+            avatar_bytes: bytes | None = None
+            try:
+                avatar_bytes = await asyncio.wait_for(
+                    target.display_avatar.with_size(256).read(),
+                    timeout=3.5,
+                )
+            except Exception:
+                avatar_bytes = None
+
+            image_filename = f"rank_{target.id}.png"
+            png_bytes = await asyncio.to_thread(
+                render_rank_card_png_bytes,
+                profile,
+                reader_name,
+                tier_title,
+                avatar_bytes,
+            )
+            raw_files.append((image_filename, png_bytes))
+
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: RankCollapsibleV2View(
+                profile=profile,
+                reader_name=reader_name,
+                leaderboard=leaderboard,
+                image_filename=image_filename,
+                collapsible_placement=placement,
+            ),
+            raw_files=raw_files,
+            make_button_fallback_view=lambda: RankV2View(
+                profile=profile,
+                reader_name=reader_name,
+                leaderboard=leaderboard,
+                image_filename=image_filename,
+            ),
+        )
+    else:
+        embed = build_rank_embed(profile, reader_name, leaderboard, expanded=True)
+        files: list[discord.File] = []
+        if HAS_PIL:
+            avatar_bytes = None
+            try:
+                avatar_bytes = await asyncio.wait_for(
+                    target.display_avatar.with_size(256).read(),
+                    timeout=3.5,
+                )
+            except Exception:
+                avatar_bytes = None
+            png_bytes = await asyncio.to_thread(
+                render_rank_card_png_bytes,
+                profile,
+                reader_name,
+                tier_title,
+                avatar_bytes,
+            )
+            fname = f"rank_{target.id}.png"
+            files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
+            embed.set_image(url=f"attachment://{fname}")
+        await interaction.response.send_message(embed=embed, files=files)
+
+
+@bot.tree.command(name="순위", description="이 서재에서 가장 많은 쪽수를 쌓은 독자 순위표를 펼쳐 봅니다.")
+async def slash_leaderboard(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id or 0
+    guild_name = interaction.guild.name if interaction.guild else "개인 서재"
+    reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+    entries = await bot.storage.get_leaderboard(guild_id=guild_id, limit=10)
+    viewer_profile = await bot.storage.get_rank_profile(
+        guild_id=guild_id,
+        user_id=interaction.user.id,
+        display_name=reader_name,
+    )
+
+    if HAS_COMPONENTS_V2:
+        await interaction.response.defer()
+        await _send_collapsible_v2_message(
+            interaction=interaction,
+            make_collapsible_view=lambda placement: LeaderboardCollapsibleV2View(
+                guild_name=guild_name,
+                entries=entries,
+                viewer_id=interaction.user.id,
+                viewer_profile=viewer_profile,
+                collapsible_placement=placement,
+            ),
+            raw_files=[],
+            make_button_fallback_view=lambda: LeaderboardFallbackV2View(
+                guild_name=guild_name,
+                entries=entries,
+                viewer_id=interaction.user.id,
+                viewer_profile=viewer_profile,
+            ),
+        )
+    else:
+        embed = discord.Embed(
+            title=f"{guild_name} — 여백 서재 순위표",
+            description=build_leaderboard_text(
+                entries,
+                viewer_id=interaction.user.id,
+                viewer_profile=viewer_profile,
+            ),
+            color=COLOR_UPRIGHT,
+        )
+        embed.set_footer(text=f"여백 서재 랭크 · {get_kst_date_key()}")
+        await interaction.response.send_message(embed=embed)
+
+
 def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
     embed = discord.Embed(
         title="여백 (Yeobaek) — 이용 안내",
@@ -1711,6 +2890,9 @@ def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
         value=(
             "• \`/오늘의카드\` — 하루 한 장 고정 카드 또는 새로운 한 장 뽑기\\n"
             "• \`/세장뽑기\` — 지난날 · 오늘 · 내일의 흐름을 세 장으로 펼치기\\n"
+            "• \`/출석\` — 오늘의 서재에 도장 찍기 · 7일 도장판과 짧은 문장\\n"
+            "• \`/랭크\` — 나의 서재 랭크 카드 이미지와 권수·쪽수 확인\\n"
+            "• \`/순위\` — 이 서재의 독자 순위표(상위 10명) 펼쳐 보기\\n"
             "• \`/책갈피\` — 저장해 둔 카드와 한 줄 기록 열람 · 수정 · 삭제\\n"
             "• \`/도움말\` — 명령어와 이용 안내 다시 보기"
         ),
@@ -1719,7 +2901,8 @@ def build_help_embed(deck_count: int, is_owner: bool = False) -> discord.Embed:
     embed.add_field(
         name="이용 팁",
         value=(
-            "• 카드 아래 접기 영역에서 **나온 카드 이미지**와 **해설**을 펼쳐 볼 수 있습니다.\\n"
+            "• 카드 아래 접기 영역에서 카드를 직접 뒤집어 **이름·문장·이미지**와 **해설**을 펼쳐 볼 수 있습니다.\\n"
+            "• \`/출석\` 으로 하루 한 번 서재 도장을 찍고, \`/랭크\` 에서 나만의 서재 랭크 카드를 확인해 보세요.\\n"
             "• 마음에 남는 문장은 **책갈피에 끼워 두기** 버튼으로 한 줄 기록과 함께 보관하세요."
         ),
         inline=False,
@@ -1967,6 +3150,44 @@ class BookmarkStorage:
             await db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks (user_id, id DESC)"
             )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS attendances (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    guild_id INTEGER NOT NULL DEFAULT 0,
+                    date_key TEXT NOT NULL,
+                    checked_at TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    UNIQUE(user_id, date_key)
+                )
+                """
+            )
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_attendances_user_date ON attendances (user_id, date_key DESC)"
+            )
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_attendances_guild_date ON attendances (guild_id, date_key, id ASC)"
+            )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_ranks (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    total_pages INTEGER NOT NULL DEFAULT 0,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    attendance_count INTEGER NOT NULL DEFAULT 0,
+                    tarot_count INTEGER NOT NULL DEFAULT 0,
+                    bookmark_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (guild_id, user_id)
+                )
+                """
+            )
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_user_ranks_board ON user_ranks (guild_id, total_pages DESC, user_id ASC)"
+            )
             await db.commit()
 
     async def add_bookmark(
@@ -2057,6 +3278,376 @@ class BookmarkStorage:
             )
             await db.commit()
             return cursor.rowcount > 0
+
+    @staticmethod
+    def _compute_streaks(date_keys: list[str], today_key: str) -> tuple[int, int]:
+        parsed_dates: list[datetime.date] = []
+        for raw in sorted(set(date_keys)):
+            try:
+                parsed_dates.append(datetime.date.fromisoformat(raw))
+            except ValueError:
+                continue
+        if not parsed_dates:
+            return 0, 0
+
+        longest = 1
+        run = 1
+        for idx in range(1, len(parsed_dates)):
+            if (parsed_dates[idx] - parsed_dates[idx - 1]).days == 1:
+                run += 1
+                if run > longest:
+                    longest = run
+            else:
+                run = 1
+
+        date_set = set(parsed_dates)
+        try:
+            cursor_day = datetime.date.fromisoformat(today_key)
+        except ValueError:
+            cursor_day = parsed_dates[-1]
+
+        current = 0
+        while cursor_day in date_set:
+            current += 1
+            cursor_day -= datetime.timedelta(days=1)
+
+        return current, longest
+
+    async def record_attendance(
+        self,
+        user_id: int,
+        guild_id: int,
+        date_key: str,
+        note: str = "",
+    ) -> dict[str, Any]:
+        checked_at = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT id, note FROM attendances WHERE user_id = ? AND date_key = ?",
+                (user_id, date_key),
+            )
+            existing = await cursor.fetchone()
+            if existing is None:
+                await db.execute(
+                    """
+                    INSERT INTO attendances (user_id, guild_id, date_key, checked_at, note)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (user_id, guild_id, date_key, checked_at, note),
+                )
+                already_checked = False
+            else:
+                already_checked = True
+                if note:
+                    await db.execute(
+                        "UPDATE attendances SET note = ? WHERE user_id = ? AND date_key = ?",
+                        (note, user_id, date_key),
+                    )
+            await db.commit()
+
+        return await self.get_attendance_summary(
+            user_id=user_id,
+            guild_id=guild_id,
+            date_key=date_key,
+            already_checked=already_checked,
+        )
+
+    async def update_attendance_note(self, user_id: int, date_key: str, note: str) -> bool:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                """
+                UPDATE attendances
+                SET note = ?
+                WHERE user_id = ? AND date_key = ?
+                """,
+                (note, user_id, date_key),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def get_attendance_summary(
+        self,
+        user_id: int,
+        guild_id: int,
+        date_key: str,
+        *,
+        already_checked: bool = False,
+    ) -> dict[str, Any]:
+        weekdays_kr = ["월", "화", "수", "목", "금", "토", "일"]
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT date_key, checked_at, note
+                FROM attendances
+                WHERE user_id = ?
+                ORDER BY date_key ASC
+                """,
+                (user_id,),
+            )
+            rows = await cursor.fetchall()
+
+            guild_today_count = 0
+            guild_today_visitors: list[dict[str, Any]] = []
+            if guild_id > 0:
+                cnt_cur = await db.execute(
+                    "SELECT COUNT(*) AS cnt FROM attendances WHERE guild_id = ? AND date_key = ?",
+                    (guild_id, date_key),
+                )
+                cnt_row = await cnt_cur.fetchone()
+                guild_today_count = int(cnt_row["cnt"]) if cnt_row else 0
+
+                vis_cur = await db.execute(
+                    """
+                    SELECT user_id, checked_at, note
+                    FROM attendances
+                    WHERE guild_id = ? AND date_key = ?
+                    ORDER BY id ASC
+                    LIMIT 10
+                    """,
+                    (guild_id, date_key),
+                )
+                for v in await vis_cur.fetchall():
+                    guild_today_visitors.append(
+                        {
+                            "user_id": v["user_id"],
+                            "checked_at": v["checked_at"],
+                            "note": v["note"],
+                        }
+                    )
+
+        date_keys = [row["date_key"] for row in rows]
+        date_key_set = set(date_keys)
+        current_streak, longest_streak = self._compute_streaks(date_keys, date_key)
+
+        month_prefix = date_key[:7]
+        month_days = sum(1 for dk in date_keys if dk.startswith(month_prefix))
+        first_date = date_keys[0] if date_keys else date_key
+
+        today_note = ""
+        today_checked_at = ""
+        for row in rows:
+            if row["date_key"] == date_key:
+                today_note = row["note"]
+                today_checked_at = row["checked_at"]
+                break
+
+        try:
+            today_dt = datetime.date.fromisoformat(date_key)
+        except ValueError:
+            today_dt = datetime.datetime.now(KST).date()
+
+        recent_7_days: list[dict[str, Any]] = []
+        for offset in range(6, -1, -1):
+            day = today_dt - datetime.timedelta(days=offset)
+            dk = day.isoformat()
+            recent_7_days.append(
+                {
+                    "date_key": dk,
+                    "short_date": day.strftime("%m.%d"),
+                    "weekday": weekdays_kr[day.weekday()],
+                    "checked": dk in date_key_set,
+                }
+            )
+
+        recent_entries = [
+            {
+                "date_key": row["date_key"],
+                "checked_at": row["checked_at"],
+                "note": row["note"],
+            }
+            for row in reversed(rows[-7:])
+        ]
+
+        return {
+            "already_checked": already_checked,
+            "date_key": date_key,
+            "today_checked_at": today_checked_at,
+            "today_note": today_note,
+            "total_days": len(date_keys),
+            "current_streak": current_streak,
+            "longest_streak": longest_streak,
+            "month_days": month_days,
+            "first_date": first_date,
+            "recent_7_days": recent_7_days,
+            "recent_entries": recent_entries,
+            "guild_today_count": guild_today_count,
+            "guild_today_visitors": guild_today_visitors,
+        }
+
+    @staticmethod
+    def _pages_for_next_level(level: int) -> int:
+        return 100 + max(0, level - 1) * 60
+
+    @classmethod
+    def compute_level_progress(cls, total_pages: int) -> tuple[int, int, int, int]:
+        remaining = max(0, int(total_pages))
+        level = 1
+        while True:
+            needed = cls._pages_for_next_level(level)
+            if remaining < needed:
+                pct = int(round((remaining / needed) * 100)) if needed > 0 else 0
+                return level, remaining, needed, pct
+            remaining -= needed
+            level += 1
+
+    async def add_rank_pages(
+        self,
+        guild_id: int,
+        user_id: int,
+        display_name: str,
+        delta_pages: int,
+        source: str = "message",
+    ) -> dict[str, Any]:
+        now_str = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+        inc_msg = 1 if source == "message" else 0
+        inc_att = 1 if source == "attendance" else 0
+        inc_tarot = 1 if source == "tarot" else 0
+        inc_bm = 1 if source == "bookmark" else 0
+        safe_pages = max(0, int(delta_pages))
+
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO user_ranks (
+                    guild_id, user_id, display_name, total_pages,
+                    message_count, attendance_count, tarot_count, bookmark_count, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    total_pages = user_ranks.total_pages + excluded.total_pages,
+                    message_count = user_ranks.message_count + excluded.message_count,
+                    attendance_count = user_ranks.attendance_count + excluded.attendance_count,
+                    tarot_count = user_ranks.tarot_count + excluded.tarot_count,
+                    bookmark_count = user_ranks.bookmark_count + excluded.bookmark_count,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    guild_id,
+                    user_id,
+                    display_name[:40],
+                    safe_pages,
+                    inc_msg,
+                    inc_att,
+                    inc_tarot,
+                    inc_bm,
+                    now_str,
+                ),
+            )
+            await db.commit()
+        return await self.get_rank_profile(guild_id, user_id, display_name=display_name)
+
+    async def get_rank_profile(
+        self,
+        guild_id: int,
+        user_id: int,
+        display_name: str = "",
+    ) -> dict[str, Any]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                """
+                SELECT display_name, total_pages, message_count, attendance_count, tarot_count, bookmark_count, updated_at
+                FROM user_ranks
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (guild_id, user_id),
+            )
+            row = await cur.fetchone()
+
+            if row is not None:
+                total_pages = int(row["total_pages"])
+                message_count = int(row["message_count"])
+                attendance_count = int(row["attendance_count"])
+                tarot_count = int(row["tarot_count"])
+                bookmark_count = int(row["bookmark_count"])
+                saved_name = row["display_name"] or display_name
+            else:
+                total_pages = 0
+                message_count = 0
+                attendance_count = 0
+                tarot_count = 0
+                bookmark_count = 0
+                saved_name = display_name
+
+            total_cur = await db.execute(
+                "SELECT COUNT(*) AS cnt FROM user_ranks WHERE guild_id = ?",
+                (guild_id,),
+            )
+            total_row = await total_cur.fetchone()
+            total_members = int(total_row["cnt"]) if total_row else 0
+
+            if row is not None:
+                rank_cur = await db.execute(
+                    """
+                    SELECT COUNT(*) AS ahead
+                    FROM user_ranks
+                    WHERE guild_id = ?
+                      AND (total_pages > ? OR (total_pages = ? AND user_id < ?))
+                    """,
+                    (guild_id, total_pages, total_pages, user_id),
+                )
+                rank_row = await rank_cur.fetchone()
+                rank_position = (int(rank_row["ahead"]) if rank_row else 0) + 1
+            else:
+                rank_position = total_members + 1
+                total_members = max(total_members, 1)
+
+        level, current_pages, needed_pages, progress_pct = self.compute_level_progress(total_pages)
+        return {
+            "guild_id": guild_id,
+            "user_id": user_id,
+            "display_name": saved_name,
+            "total_pages": total_pages,
+            "level": level,
+            "current_pages": current_pages,
+            "needed_pages": needed_pages,
+            "progress_pct": progress_pct,
+            "rank_position": rank_position,
+            "total_members": total_members,
+            "message_count": message_count,
+            "attendance_count": attendance_count,
+            "tarot_count": tarot_count,
+            "bookmark_count": bookmark_count,
+        }
+
+    async def get_leaderboard(self, guild_id: int, limit: int = 10) -> list[dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                """
+                SELECT user_id, display_name, total_pages, message_count, attendance_count, tarot_count, bookmark_count
+                FROM user_ranks
+                WHERE guild_id = ?
+                ORDER BY total_pages DESC, user_id ASC
+                LIMIT ?
+                """,
+                (guild_id, limit),
+            )
+            rows = await cur.fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            total_pages = int(row["total_pages"])
+            level, current_pages, needed_pages, progress_pct = self.compute_level_progress(total_pages)
+            results.append(
+                {
+                    "user_id": int(row["user_id"]),
+                    "display_name": row["display_name"],
+                    "total_pages": total_pages,
+                    "level": level,
+                    "current_pages": current_pages,
+                    "needed_pages": needed_pages,
+                    "progress_pct": progress_pct,
+                    "message_count": int(row["message_count"]),
+                    "attendance_count": int(row["attendance_count"]),
+                    "tarot_count": int(row["tarot_count"]),
+                    "bookmark_count": int(row["bookmark_count"]),
+                }
+            )
+        return results
 `;
 
 export const GIT_MANAGER_PY_CONTENT = `"""
@@ -2549,6 +4140,242 @@ def render_card_png_bytes(
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def render_attendance_stamp_png_bytes(
+    summary: dict[str, Any],
+    chapter_title: str,
+    reader_name: str = "",
+) -> bytes:
+    """여백 서재 출석부 — 7일 도장판 빈티지 독서 카드 PNG 렌더링 (720x440)"""
+    if not HAS_PIL:
+        raise RuntimeError(
+            "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
+        )
+
+    width, height = 720, 440
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 이중 고서 테두리 및 네 모서리 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+
+    font_header_latin = _load_font(LATIN_FONT_CANDIDATES, 14, prefer_kr=False)
+    font_title = _load_font(KR_FONT_CANDIDATES, 26, prefer_kr=True)
+    font_sub = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_stamp = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+    font_day = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
+    font_date = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
+    font_metric = _load_font(KR_FONT_CANDIDATES, 16, prefer_kr=True)
+
+    _draw_centered_text(draw, width // 2, 58, "YEOBAEK READING ROOM · ATTENDANCE", font_header_latin, COLOR_BRONZE)
+    title_text = f"{reader_name}의 서재 출석부" if reader_name else "여백 서재 출석부"
+    _draw_centered_text(draw, width // 2, 96, title_text[:24], font_title, INK_DARK)
+    _draw_centered_text(
+        draw,
+        width // 2,
+        132,
+        f"{chapter_title}  ·  {summary.get('date_key', '')}",
+        font_sub,
+        COLOR_UPRIGHT,
+    )
+
+    draw.line((64, 158, width - 64, 158), fill=INK_BORDER, width=1)
+
+    # 최근 7일 도장 슬롯
+    recent_days = summary.get("recent_7_days", [])[-7:]
+    count = max(1, len(recent_days))
+    start_x = 98
+    end_x = width - 98
+    step = (end_x - start_x) / max(1, count - 1) if count > 1 else 0
+    cy = 236
+    radius = 30
+
+    for idx, day in enumerate(recent_days):
+        cx = int(start_x + idx * step)
+        checked = bool(day.get("checked"))
+        if checked:
+            draw.ellipse(
+                (cx - radius, cy - radius, cx + radius, cy + radius),
+                fill=(235, 243, 237),
+                outline=COLOR_UPRIGHT,
+                width=3,
+            )
+            draw.ellipse(
+                (cx - radius + 5, cy - radius + 5, cx + radius - 5, cy + radius - 5),
+                outline=COLOR_BRONZE,
+                width=1,
+            )
+            _draw_centered_text(draw, cx, cy, "여백", font_stamp, COLOR_UPRIGHT)
+        else:
+            draw.ellipse(
+                (cx - radius, cy - radius, cx + radius, cy + radius),
+                outline=INK_BORDER,
+                width=2,
+            )
+            _draw_centered_text(draw, cx, cy, "·", font_stamp, INK_MUTED)
+
+        _draw_centered_text(draw, cx, cy + 48, str(day.get("weekday", "")), font_day, INK_DARK if checked else INK_MUTED)
+        _draw_centered_text(draw, cx, cy + 70, str(day.get("short_date", "")), font_date, INK_MUTED)
+
+    draw.line((64, 336, width - 64, 336), fill=INK_BORDER, width=1)
+
+    metrics_line = (
+        f"누적 {summary.get('total_days', 0)}일   ·   "
+        f"연속 {summary.get('current_streak', 0)}일째   ·   "
+        f"최장 {summary.get('longest_streak', 0)}일   ·   "
+        f"이번 달 {summary.get('month_days', 0)}일"
+    )
+    _draw_centered_text(draw, width // 2, 376, metrics_line, font_metric, INK_DARK)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_rank_card_png_bytes(
+    profile: dict[str, Any],
+    reader_name: str,
+    tier_title: str,
+    avatar_bytes: bytes | None = None,
+) -> bytes:
+    """여백 서재 랭크 카드 — 고서 장서표(Ex-Libris) 스타일 PNG 렌더링 (900x320)"""
+    if not HAS_PIL:
+        raise RuntimeError(
+            "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
+        )
+
+    width, height = 900, 320
+    img = Image.new("RGB", (width, height), PAPER_BG)
+    draw = ImageDraw.Draw(img)
+
+    # 좌측 아바타 패널 배경 (따뜻한 미색 종이)
+    draw.rectangle((18, 18, 266, height - 18), fill=(244, 239, 229))
+    draw.line((266, 28, 266, height - 28), fill=INK_BORDER, width=1)
+
+    # 이중 고서 테두리 및 네 모서리 잉크 점
+    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+
+    font_latin_sm = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
+    font_rank_num = _load_font(LATIN_FONT_CANDIDATES, 26, prefer_kr=False)
+    font_name = _load_font(KR_FONT_CANDIDATES, 30, prefer_kr=True)
+    font_tier = _load_font(KR_FONT_CANDIDATES, 18, prefer_kr=True)
+    font_meta = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
+    font_bar = _load_font(KR_FONT_CANDIDATES, 14, prefer_kr=True)
+    font_seal = _load_font(KR_FONT_CANDIDATES, 42, prefer_kr=True)
+
+    # 좌측 원형 프로필 아바타 (없으면 서재 도장 모노그램)
+    avatar_cx, avatar_cy = 142, 148
+    avatar_r = 76
+    pasted_avatar = False
+    if avatar_bytes:
+        try:
+            with Image.open(io.BytesIO(avatar_bytes)) as av:
+                av_rgba = av.convert("RGBA")
+                side = min(av_rgba.width, av_rgba.height)
+                left = (av_rgba.width - side) // 2
+                top = (av_rgba.height - side) // 2
+                av_sq = av_rgba.crop((left, top, left + side, top + side))
+                resample = getattr(Image, "Resampling", Image).LANCZOS
+                av_sq = av_sq.resize((avatar_r * 2, avatar_r * 2), resample)
+
+                mask = Image.new("L", (avatar_r * 2, avatar_r * 2), 0)
+                mask_draw = ImageDraw.Draw(mask)
+                mask_draw.ellipse((0, 0, avatar_r * 2, avatar_r * 2), fill=255)
+                img.paste(av_sq, (avatar_cx - avatar_r, avatar_cy - avatar_r), mask)
+                pasted_avatar = True
+        except Exception:
+            pasted_avatar = False
+
+    if not pasted_avatar:
+        draw.ellipse(
+            (avatar_cx - avatar_r, avatar_cy - avatar_r, avatar_cx + avatar_r, avatar_cy + avatar_r),
+            fill=(235, 243, 237),
+        )
+        initial = (reader_name.strip()[:1] or "여")
+        _draw_centered_text(draw, avatar_cx, avatar_cy, initial, font_seal, COLOR_UPRIGHT)
+
+    # 아바타 이중 프레임
+    draw.ellipse(
+        (avatar_cx - avatar_r - 5, avatar_cy - avatar_r - 5, avatar_cx + avatar_r + 5, avatar_cy + avatar_r + 5),
+        outline=COLOR_UPRIGHT,
+        width=3,
+    )
+    draw.ellipse(
+        (avatar_cx - avatar_r - 11, avatar_cy - avatar_r - 11, avatar_cx + avatar_r + 11, avatar_cy + avatar_r + 11),
+        outline=COLOR_BRONZE,
+        width=1,
+    )
+    _draw_centered_text(
+        draw,
+        avatar_cx,
+        256,
+        f"제{profile.get('level', 1)}권",
+        font_tier,
+        COLOR_UPRIGHT,
+    )
+
+    # 우측 정보 영역
+    rx = 304
+    rx_end = width - 56
+
+    draw.text((rx, 52), "YEOBAEK READING ROOM · EX-LIBRIS RANK", fill=COLOR_BRONZE, font=font_latin_sm)
+
+    # 우상단 순위 표기 (RANK #N)
+    rank_text = f"RANK #{profile.get('rank_position', 1)}"
+    rank_bbox = draw.textbbox((0, 0), rank_text, font=font_rank_num)
+    rank_w = rank_bbox[2] - rank_bbox[0]
+    draw.text((rx_end - rank_w, 46), rank_text, fill=COLOR_UPRIGHT, font=font_rank_num)
+
+    # 독자 이름 & 칭호
+    safe_name = (reader_name or "여백의 독자")[:18]
+    draw.text((rx, 86), safe_name, fill=INK_DARK, font=font_name)
+    draw.text(
+        (rx, 130),
+        f"제{profile.get('level', 1)}권  ·  {tier_title}",
+        fill=COLOR_UPRIGHT,
+        font=font_tier,
+    )
+
+    # 활동 카운터
+    stats_text = (
+        f"누적 {int(profile.get('total_pages', 0)):,}쪽   ·   "
+        f"출석 {int(profile.get('attendance_count', 0))}일   ·   "
+        f"타로 {int(profile.get('tarot_count', 0))}회   ·   "
+        f"대화 {int(profile.get('message_count', 0))}회"
+    )
+    draw.text((rx, 168), stats_text, fill=INK_MUTED, font=font_meta)
+
+    # 진행 바 (쪽수 / 다음 권)
+    bar_x0, bar_y0 = rx, 214
+    bar_x1, bar_y1 = rx_end, 238
+    bar_w = bar_x1 - bar_x0
+    current_p = int(profile.get("current_pages", 0))
+    needed_p = max(1, int(profile.get("needed_pages", 100)))
+    ratio = max(0.0, min(1.0, current_p / needed_p))
+    fill_w = max(14, int(bar_w * ratio)) if current_p > 0 else 0
+
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(235, 229, 218), outline=INK_BORDER, width=1)
+    if fill_w > 0:
+        draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=12, fill=COLOR_UPRIGHT)
+
+    pct = int(profile.get("progress_pct", 0))
+    progress_left = f"{current_p:,} / {needed_p:,} 쪽"
+    progress_right = f"다음 권까지 {max(0, needed_p - current_p):,}쪽 ({pct}%)"
+    draw.text((bar_x0, 252), progress_left, fill=INK_DARK, font=font_bar)
+    pr_bbox = draw.textbbox((0, 0), progress_right, font=font_bar)
+    pr_w = pr_bbox[2] - pr_bbox[0]
+    draw.text((bar_x1 - pr_w, 252), progress_right, fill=INK_MUTED, font=font_bar)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 `;
 
 export const REQUIREMENTS_TXT_CONTENT = `discord.py>=2.6.0
@@ -2804,6 +4631,9 @@ export const README_MD_CONTENT = `# 여백 (Yeobaek) — 문학 타로 디스코
 - **슬래시 명령어**
   - \`/오늘의카드\` — 하루 한 장, 오늘의 문장 (고정 일일 카드 / 새로 뽑기 선택, 책갈피 저장)
   - \`/세장뽑기\` — 지난날과 오늘, 그리고 내일 (3장 흐름 스프레드, 책갈피 저장)
+  - \`/출석\` — 오늘의 서재 출석 도장 (7일 도장판 PNG 이미지, 연속·누적 출석, 서재 칭호, 오늘의 한마디)
+  - \`/랭크\` — 나의 서재 랭크 카드 (프로필·권수·칭호·잉크 진행 바 PNG 이미지 및 서버 순위)
+  - \`/순위\` — 이 서버의 서재 독자 순위표 (상위 10명)
   - \`/책갈피\` — 내가 모아 둔 카드와 한 줄 기록 (페이지 열람, 한 줄 수정, 삭제)
   - \`/도움말\` — 여백 명령어 및 이용 방법 안내 (Components V2 접기 포함)
 - **봇주 전용 GitHub 수동 관리 명령어**
@@ -2868,14 +4698,14 @@ export function getBotSourceFiles(deckJson: string): BotSourceFile[] {
       filename: 'bot.py',
       label: '봇 본체 (bot.py)',
       language: 'python',
-      summary: 'Components V2 접기(Collapsible) 해설·카드 이미지, /오늘의카드·/세장뽑기·/책갈피·/도움말, !버전·!여백',
+      summary: 'Components V2 접기(Collapsible) 카드 뒤집기·서재 출석부·랭크 카드, /오늘의카드·/세장뽑기·/출석·/랭크·/순위·/책갈피·/도움말, !버전·!여백',
       content: BOT_PY_CONTENT,
     },
     {
       filename: 'card_renderer.py',
-      label: '78장 카드 이미지 생성기',
+      label: '카드·도장·랭크 이미지 생성기',
       language: 'python',
-      summary: 'Pillow 기반 78장 활판 타로 카드 PNG 렌더링 (역방향 180° 회전 및 커스텀 이미지 교체 지원)',
+      summary: 'Pillow 기반 78장 활판 타로 카드, 서재 7일 출석 도장판, 장서표 스타일 랭크 카드 PNG 렌더링',
       content: CARD_RENDERER_PY_CONTENT,
     },
     {
@@ -2887,9 +4717,9 @@ export function getBotSourceFiles(deckJson: string): BotSourceFile[] {
     },
     {
       filename: 'storage.py',
-      label: '책갈피 DB (SQLite)',
+      label: '책갈피·출석·랭크 DB',
       language: 'python',
-      summary: 'aiosqlite 기반 사용자별 책갈피 저장·조회·수정·삭제 모듈',
+      summary: 'aiosqlite 기반 책갈피, 서재 출석부(누적·연속·7일), 서재 랭크·순위표 저장 모듈',
       content: STORAGE_PY_CONTENT,
     },
     {
