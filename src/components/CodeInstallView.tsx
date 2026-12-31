@@ -68,7 +68,7 @@ export function CodeInstallView({ onDownloadZip, onNotify }: CodeInstallViewProp
           <p className="text-xs text-[#44403C] leading-[1.8]">
             Discord Developer Portal → 봇 선택 → <strong>Bot</strong> 메뉴에서{' '}
             <strong>Message Content Intent</strong>를 활성화해 주세요. 봇주 전용{' '}
-            <span className="font-mono-code">!버전</span>과 <span className="font-mono-code">!업데이트</span>{' '}
+            <span className="font-mono-code">!버전</span>과 <span className="font-mono-code">!여백</span>{' '}
             명령어 인식에 필요합니다.
           </p>
         </div>
@@ -107,13 +107,13 @@ export function CodeInstallView({ onDownloadZip, onNotify }: CodeInstallViewProp
               복사
             </button>
           </div>
-          <h2 className="font-serif-kr text-lg text-[#1C1917]">!버전 · !업데이트 연동</h2>
+          <h2 className="font-serif-kr text-lg text-[#1C1917]">!버전 · !여백 연동</h2>
           <pre className="font-mono-code text-xs bg-[#F3EFE8] text-[#1C1917] p-3 rounded border border-[#E5DFD5] overflow-x-auto">
             {GITHUB_LINK_CMD}
           </pre>
           <p className="text-xs text-[#6B655E] leading-relaxed">
             저장소 연결 후 디스코드에서 봇주가 <span className="font-mono-code">!버전</span>으로 반영 이력과
-            동기화 상태를 보고 <span className="font-mono-code">!업데이트</span>로 수동 반영합니다.
+            동기화 상태를 보고 <span className="font-mono-code">!여백</span>으로 수동 반영합니다.
           </p>
         </div>
       </section>

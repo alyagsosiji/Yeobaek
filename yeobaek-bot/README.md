@@ -12,13 +12,13 @@
   - `/책갈피` — 내가 모아 둔 카드와 한 줄 기록 (페이지 열람, 한 줄 수정, 삭제)
 - **봇주 전용 GitHub 수동 관리 명령어**
   - `!버전` — 현재 반영 버전, GitHub 원격 동기화 여부, 반영된 버전 목록, 미반영 커밋 및 24시간 가동 시간 확인
-  - `!업데이트` — 봇주가 원할 때만 GitHub 최신 코드를 `git pull --ff-only` 로 반영하고 필요 시 패키지를 갱신한 뒤 자동 재기동
+  - `!여백` — 봇주가 원할 때만 GitHub 최신 코드를 `git pull --ff-only` 로 반영하고 필요 시 패키지를 갱신한 뒤 자동 재기동
 - **상태 메시지 자동 순환**: `조용히 책장을 넘기는 중` / `오늘의 여백을 펼치는 중`
 
 ## 시작 전 Discord 설정 (1분)
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → 봇 선택 → **Bot** 메뉴 이동
-2. **Privileged Gateway Intents** 에서 **Message Content Intent** 활성화 (`!버전`, `!업데이트` 인식에 필요)
+2. **Privileged Gateway Intents** 에서 **Message Content Intent** 활성화 (`!버전`, `!여백` 인식에 필요)
 3. 기존 `.env` 파일에 `DISCORD_TOKEN` 이 들어 있는지 확인 (선택적으로 `OWNER_ID=봇주디스코드ID`, `GUILD_ID=테스트서버ID` 추가 가능)
 
 ## 우분투(Ubuntu) 24시간 원클릭 설치 및 구동
@@ -42,7 +42,7 @@ chmod +x install_and_run.sh
 
 ## GitHub 수동 업데이트 연동 방법
 
-우분투 서버에서 이 폴더를 본인 GitHub 저장소와 연결해 두면, 이후에는 SSH에 접속하지 않고도 디스코드에서 `!버전` 과 `!업데이트` 로 직접 버전을 관리할 수 있습니다.
+우분투 서버에서 이 폴더를 본인 GitHub 저장소와 연결해 두면, 이후에는 SSH에 접속하지 않고도 디스코드에서 `!버전` 과 `!여백` 으로 직접 버전을 관리할 수 있습니다.
 
 ```bash
 git init
@@ -51,7 +51,7 @@ git fetch origin
 git checkout -f main
 ```
 
-> `.gitignore` 에 `.env` 와 `data/` 가 포함되어 있어 `!업데이트` 를 실행해도 토큰과 이용자 책갈피 기록은 안전하게 보존됩니다.
+> `.gitignore` 에 `.env` 와 `data/` 가 포함되어 있어 `!여백` 을 실행해도 토큰과 이용자 책갈피 기록은 안전하게 보존됩니다.
 
 ## 정책 문서 (GitHub 게시용)
 

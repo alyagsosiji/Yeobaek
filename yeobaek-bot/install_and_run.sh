@@ -66,7 +66,7 @@ start_background_watchdog() {
 #!/usr/bin/env bash
 cd "${BOT_DIR}"
 while true; do
-  PYTHONUNBUFFERED=1 "${VENV_DIR}/bin/python" "${BOT_DIR}/bot.py"
+  PYTHONUNBUFFERED=1 YEOBAEK_WATCHDOG=1 "${VENV_DIR}/bin/python" "${BOT_DIR}/bot.py"
   EXIT_CODE=$?
   echo "[여백] 봇이 종료되었습니다(코드 ${EXIT_CODE}). 5초 후 자동으로 다시 시작합니다..."
   sleep 5
@@ -174,7 +174,7 @@ fi
 
 log "필요한 Python 라이브러리를 설치·동기화합니다..."
 "${VENV_DIR}/bin/python" -m pip install --upgrade pip
-"${VENV_DIR}/bin/pip" install -r "${BOT_DIR}/requirements.txt"
+"${VENV_DIR}/bin/pip" install --upgrade -r "${BOT_DIR}/requirements.txt"
 
 mkdir -p "${DATA_DIR}"
 
@@ -221,4 +221,4 @@ fi
 echo "  · 상태 확인 : ./install_and_run.sh --status"
 echo "  · 로그 보기 : ./install_and_run.sh --logs"
 echo "  · 구동 중지 : ./install_and_run.sh --uninstall"
-echo "  · 수동 갱신 : 디스코드에서 봇주가 !버전 또는 !업데이트 입력"
+echo "  · 수동 갱신 : 디스코드에서 봇주가 !버전 또는 !여백 입력"

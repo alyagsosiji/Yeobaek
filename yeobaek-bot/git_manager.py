@@ -1,5 +1,5 @@
 """
-여백 (Yeobaek) — 봇주 전용 GitHub 버전 조회(!버전) 및 수동 업데이트(!업데이트) 모듈
+여백 (Yeobaek) — 봇주 전용 GitHub 버전 조회(!버전) 및 수동 업데이트(!여백) 모듈
 모든 Git 명령은 비동기 서브프로세스로 안전하게 실행하며 .env 와 data/ 를 건드리지 않습니다.
 """
 
@@ -111,7 +111,7 @@ async def get_version_report(repo_dir: Path) -> dict[str, Any]:
         sync_label = "동기화 완료 (GitHub 최신 버전 반영됨)"
     elif behind > 0 and ahead == 0:
         sync_status = "behind"
-        sync_label = f"업데이트 가능 (GitHub보다 {behind}개 커밋 뒤처짐 · !업데이트 실행 가능)"
+        sync_label = f"업데이트 가능 (GitHub보다 {behind}개 커밋 뒤처짐 · !여백 실행 가능)"
     else:
         sync_status = "diverged"
         dirty_hint = " · 수정된 추적 파일 있음" if is_dirty else ""
@@ -137,7 +137,11 @@ async def get_version_report(repo_dir: Path) -> dict[str, Any]:
     }
 
 
-async def perform_manual_update(repo_dir: Path, python_executable: str) -> dict[str, Any]:
+async def perform_manual_update(
+    repo_dir: Path,
+    python_executable: str,
+    force_pip: bool = False,
+) -> dict[str, Any]:
     report = await get_version_report(repo_dir)
     if not report.get("is_git_repo"):
         return {
@@ -157,8 +161,28 @@ async def perform_manual_update(repo_dir: Path, python_executable: str) -> dict[
             "message": "로컬에서 직접 수정된 추적 파일이 있어 안전을 위해 중단했습니다. 서버에서 `git status`를 확인해 주세요.",
         }
 
+    req_file = repo_dir / "requirements.txt"
+
     if report["behind"] == 0:
         ver_label = report["current_tag"] or report["local_hash"]
+        if force_pip and req_file.exists():
+            pip_code, _, pip_err = await _run_cmd(
+                [python_executable, "-m", "pip", "install", "--upgrade", "--quiet", "-r", str(req_file)],
+                repo_dir,
+            )
+            if pip_code != 0:
+                return {
+                    "ok": False,
+                    "message": f"누락 패키지 설치에 실패했습니다.\n```\n{pip_err[:500]}\n```",
+                }
+            return {
+                "ok": True,
+                "updated": True,
+                "old_hash": report["local_hash"],
+                "new_version": ver_label,
+                "pulled_commits": ["· 누락된 필수 패키지(discord.py>=2.6.0, Pillow 등)를 자동 설치·업그레이드했습니다."],
+                "pip_updated": True,
+            }
         return {
             "ok": True,
             "updated": False,
@@ -169,12 +193,12 @@ async def perform_manual_update(repo_dir: Path, python_executable: str) -> dict[
     branch = report["branch"]
     pulled_commits = report["pending_commits"]
 
-    # 변경된 파일 목록을 미리 확인해 requirements.txt 갱신 여부 판별
+    # 하위 디렉터리(예: yeobaek-bot/requirements.txt)까지 포함해 변경 여부 확인
     _, diff_files, _ = await _run_cmd(
         ["git", "diff", "--name-only", f"HEAD..origin/{branch}"],
         repo_dir,
     )
-    req_changed = "requirements.txt" in diff_files.splitlines()
+    req_changed = any(Path(line.strip()).name == "requirements.txt" for line in diff_files.splitlines() if line.strip())
 
     pull_code, _, pull_err = await _run_cmd(
         ["git", "pull", "--ff-only", "origin", branch],
@@ -186,10 +210,11 @@ async def perform_manual_update(repo_dir: Path, python_executable: str) -> dict[
             "message": f"Fast-forward 병합에 실패했습니다.\n```\n{pull_err[:500]}\n```",
         }
 
+    # 수동 업데이트 시 requirements.txt 가 있으면 항상 안전하게 동기화(하위 폴더 구조에서도 누락 방지)
     pip_updated = False
-    if req_changed and (repo_dir / "requirements.txt").exists():
+    if req_file.exists() and (req_changed or force_pip or True):
         pip_code, _, pip_err = await _run_cmd(
-            [python_executable, "-m", "pip", "install", "-r", "requirements.txt"],
+            [python_executable, "-m", "pip", "install", "--upgrade", "--quiet", "-r", str(req_file)],
             repo_dir,
         )
         if pip_code != 0:

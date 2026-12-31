@@ -73,7 +73,7 @@ export function SimulatorView({
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
   const [memoDraft, setMemoDraft] = useState('');
 
-  // !버전 & !업데이트 owner simulation state
+  // !버전 & !여백 owner simulation state
   const [ownerSynced, setOwnerSynced] = useState(false);
   const [updatingSim, setUpdatingSim] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -194,7 +194,7 @@ export function SimulatorView({
         <div>
           <p className="text-xs text-[#6B655E] mb-1">지원 명령어</p>
           <p className="font-mono-code text-xs text-[#1C1917] leading-6">
-            /오늘의카드 · /세장뽑기 · /책갈피 · !버전 · !업데이트
+            /오늘의카드 · /세장뽑기 · /책갈피 · !버전 · !여백
           </p>
         </div>
       </section>
@@ -217,7 +217,7 @@ export function SimulatorView({
                   { id: 'daily', label: '/오늘의카드' },
                   { id: 'three', label: '/세장뽑기' },
                   { id: 'bookmarks', label: `/책갈피 (${bookmarks.length})` },
-                  { id: 'owner', label: '!버전 · !업데이트' },
+                  { id: 'owner', label: '!버전 · !여백' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -766,20 +766,20 @@ export function SimulatorView({
           </div>
         )}
 
-        {/* Mode 4: !버전 & !업데이트 (Bot Owner GitHub Sync Preview) */}
+        {/* Mode 4: !버전 & !여백 (Bot Owner GitHub Sync Preview) */}
         {commandMode === 'owner' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <div className="lg:col-span-5 space-y-5">
               <div className="space-y-2">
                 <p className="text-xs text-[#6B655E]">봇주 전용 관리 명령어 (GitHub 수동 동기화)</p>
                 <h3 className="font-serif-kr text-2xl text-[#1C1917]">
-                  원할 때만 !버전 확인 후 !업데이트
+                  원할 때만 !버전 확인 후 !여백
                 </h3>
                 <p className="text-sm text-[#44403C] leading-[1.8]">
                   봇은 우분투 <span className="font-mono-code text-xs">systemd</span> 서비스로 24시간
                   상시 구동됩니다. 자동 업데이트로 예기치 않게 중단되는 대신, 봇주가 직접{' '}
                   <span className="font-mono-code text-xs">!버전</span>으로 GitHub 반영 이력과 동기화
-                  여부를 확인한 뒤 <span className="font-mono-code text-xs">!업데이트</span>를 실행하면
+                  여부를 확인한 뒤 <span className="font-mono-code text-xs">!여백</span>을 실행하면
                   새 커밋을 받고 5초 내 안전하게 재기동합니다.
                 </p>
               </div>
@@ -796,7 +796,7 @@ export function SimulatorView({
                     ? 'GitHub 반영 및 재기동 중...'
                     : ownerSynced
                       ? '최신 버전 동기화 완료'
-                      : '!업데이트 실행 시뮬레이션'}
+                      : '!여백 실행 시뮬레이션'}
                 </button>
                 {ownerSynced && (
                   <button
@@ -837,7 +837,7 @@ export function SimulatorView({
                     <span className={ownerSynced ? 'text-[#86EFAC] font-medium' : 'text-[#FDBA74] font-medium'}>
                       {ownerSynced
                         ? '동기화 완료 (GitHub 최신 버전 반영됨)'
-                        : '업데이트 가능 (GitHub보다 2개 커밋 뒤처짐 · !업데이트 실행 가능)'}
+                        : '업데이트 가능 (GitHub보다 2개 커밋 뒤처짐 · !여백 실행 가능)'}
                     </span>
                   </p>
                 </div>
@@ -876,7 +876,7 @@ export function SimulatorView({
                 {!ownerSynced && (
                   <div className="pt-3 border-t border-[#3F4147] space-y-1.5 text-xs">
                     <p className="font-semibold text-[#FDBA74]">
-                      미반영 원격 커밋 (2건) — !업데이트 로 반영
+                      미반영 원격 커밋 (2건) — !여백 으로 반영
                     </p>
                     <ul className="space-y-1 text-[#DBDEE1] font-mono-code text-[11px]">
                       <li>· e9c41a2 · 2026-12-31 · 78장 역방향 문장 다듬기 및 책갈피 필터 개선</li>

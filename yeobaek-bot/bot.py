@@ -3,7 +3,7 @@
 오늘의 문장 사이에 조용히 끼워 두는 타로 카드, 여백입니다.
 
 - 슬래시 명령어: /오늘의카드, /세장뽑기, /책갈피
-- 봇주 전용 명령어: !버전, !업데이트 (GitHub 수동 동기화 & 안전 재시작)
+- 봇주 전용 명령어: !버전, !여백 (GitHub 수동 동기화 & 안전 재시작)
 - 기존 .env 파일의 DISCORD_TOKEN 을 그대로 읽어 동작합니다.
 """
 
@@ -17,6 +17,7 @@ import json
 import os
 import random
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
-from card_renderer import render_card_png_bytes
+from card_renderer import HAS_PIL, render_card_png_bytes
 from git_manager import get_version_report, perform_manual_update
 from storage import BookmarkStorage
 
@@ -112,7 +113,25 @@ ARCANA_SYMBOLISM: dict[str, str] = {
     "pentacles": "펜타클(대지)의 카드는 매일의 습관, 현실의 자리, 그리고 시간을 들여 차곡차곡 쌓아 올리는 단단한 결실을 뜻합니다.",
 }
 
-HAS_COMPONENTS_V2 = hasattr(discord.ui, "LayoutView") and hasattr(discord.ui, "Container")
+HAS_COMPONENTS_V2 = (
+    hasattr(discord.ui, "LayoutView")
+    and hasattr(discord.ui, "Container")
+    and hasattr(discord.ui, "TextDisplay")
+    and hasattr(discord.ui, "Separator")
+    and hasattr(discord.ui, "ActionRow")
+    and hasattr(discord.ui, "MediaGallery")
+    and hasattr(discord, "MediaGalleryItem")
+)
+
+
+async def _send_ephemeral_error(interaction: discord.Interaction, message: str) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except Exception:
+        pass
 
 
 def build_card_commentary(card: dict[str, Any], is_reversed: bool) -> str:
@@ -303,7 +322,7 @@ class BookmarkMemoModal(discord.ui.Modal, title="책갈피에 한 줄 기록 남
 
 
 class SaveBookmarkView(discord.ui.View):
-    """discord.py 2.6 미만 환경용 폴백 뷰 (접기/펼치기 지원)"""
+    """discord.py 2.6 미만 환경용 폴백 뷰 (해설·이미지 접기/펼치기 지원)"""
 
     def __init__(
         self,
@@ -312,6 +331,7 @@ class SaveBookmarkView(discord.ui.View):
         spread_type: str,
         cards_payload: list[dict[str, Any]],
         embed_builder: Any,
+        image_builder: Any | None = None,
         button_label: str = "책갈피에 끼워 두기",
     ) -> None:
         super().__init__(timeout=600)
@@ -320,8 +340,23 @@ class SaveBookmarkView(discord.ui.View):
         self.spread_type = spread_type
         self.cards_payload = cards_payload
         self.embed_builder = embed_builder
+        self.image_builder = image_builder
         self.expanded = False
+        self.show_images = False
         self.save_button.label = button_label
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item[Any],
+    ) -> None:
+        print(f"[여백] 버튼 처리 중 오류 ({type(error).__name__}): {error}")
+        traceback.print_exc()
+        await _send_ephemeral_error(
+            interaction,
+            f"요청을 처리하는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
+        )
 
     @discord.ui.button(label="해설 펼치기", style=discord.ButtonStyle.primary)
     async def toggle_button(
@@ -329,9 +364,37 @@ class SaveBookmarkView(discord.ui.View):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
+        await interaction.response.defer()
         self.expanded = not self.expanded
         button.label = "해설 접기" if self.expanded else "해설 펼치기"
-        await interaction.response.edit_message(embed=self.embed_builder(self.expanded), view=self)
+        files = await asyncio.to_thread(self.image_builder) if (self.show_images and self.image_builder) else []
+        await interaction.edit_original_response(
+            embed=self.embed_builder(self.expanded),
+            view=self,
+            attachments=files,
+        )
+
+    @discord.ui.button(label="카드 이미지 펼치기", style=discord.ButtonStyle.secondary)
+    async def toggle_image_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        if not HAS_PIL or not self.image_builder:
+            await interaction.response.send_message(
+                "카드 이미지 렌더링 패키지(Pillow)가 아직 설치되지 않았습니다. 봇주가 `!여백` 또는 `.venv/bin/pip install --upgrade -r requirements.txt` 를 실행해 주세요.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer()
+        self.show_images = not self.show_images
+        button.label = "카드 이미지 접기" if self.show_images else "카드 이미지 펼치기"
+        files = await asyncio.to_thread(self.image_builder) if self.show_images else []
+        await interaction.edit_original_response(
+            embed=self.embed_builder(self.expanded),
+            view=self,
+            attachments=files,
+        )
 
     @discord.ui.button(label="책갈피에 끼워 두기", style=discord.ButtonStyle.secondary)
     async def save_button(
@@ -356,6 +419,22 @@ class SaveBookmarkView(discord.ui.View):
 
 if HAS_COMPONENTS_V2:
 
+    class ActionButton(discord.ui.Button):
+        """Components V2 ActionRow 내부에서 안정적으로 콜백을 연결하는 버튼"""
+
+        def __init__(
+            self,
+            *,
+            label: str,
+            style: discord.ButtonStyle,
+            handler: Any,
+        ) -> None:
+            super().__init__(label=label, style=style)
+            self._handler = handler
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await self._handler(interaction)
+
     class SingleCardV2View(discord.ui.LayoutView):
         """Discord Components V2 기반 /오늘의카드 뷰 (하단 해설 + 카드 이미지 접기/펼치기)"""
 
@@ -378,13 +457,19 @@ if HAS_COMPONENTS_V2:
             self.expanded = False
             self.show_image = False
             self.image_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
+            self._cached_png: bytes | None = None
             self._render()
 
-        def _build_attachments(self) -> list[discord.File]:
+        def _build_attachments_sync(self) -> list[discord.File]:
             if not self.show_image:
                 return []
-            png_bytes = render_card_png_bytes(self.card, self.is_reversed, position_label="오늘의 문장")
-            return [discord.File(io.BytesIO(png_bytes), filename=self.image_filename)]
+            if self._cached_png is None:
+                self._cached_png = render_card_png_bytes(
+                    self.card,
+                    self.is_reversed,
+                    position_label="오늘의 문장",
+                )
+            return [discord.File(io.BytesIO(self._cached_png), filename=self.image_filename)]
 
         def _render(self) -> None:
             self.clear_items()
@@ -392,23 +477,21 @@ if HAS_COMPONENTS_V2:
             direction_label = "역방향" if self.is_reversed else "정방향"
             keywords = " · ".join(orientation["keywords"])
 
-            toggle_commentary_btn = discord.ui.Button(
+            toggle_commentary_btn = ActionButton(
                 label="해설 접기" if self.expanded else "해설 펼치기",
                 style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+                handler=self._on_toggle_commentary,
             )
-            toggle_commentary_btn.callback = self._on_toggle_commentary
-
-            toggle_image_btn = discord.ui.Button(
+            toggle_image_btn = ActionButton(
                 label="카드 이미지 접기" if self.show_image else "카드 이미지 펼치기",
                 style=discord.ButtonStyle.secondary,
+                handler=self._on_toggle_image,
             )
-            toggle_image_btn.callback = self._on_toggle_image
-
-            save_btn = discord.ui.Button(
+            save_btn = ActionButton(
                 label="책갈피에 끼워 두기",
                 style=discord.ButtonStyle.secondary,
+                handler=self._on_save,
             )
-            save_btn.callback = self._on_save
 
             items: list[Any] = [
                 discord.ui.TextDisplay(
@@ -428,7 +511,7 @@ if HAS_COMPONENTS_V2:
                         discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
                         discord.ui.MediaGallery(
                             discord.MediaGalleryItem(
-                                media=f"attachment://{self.image_filename}",
+                                f"attachment://{self.image_filename}",
                                 description=f"{self.card['nameKr']} ({direction_label})",
                             )
                         ),
@@ -443,9 +526,14 @@ if HAS_COMPONENTS_V2:
                     ]
                 )
 
+            row = discord.ui.ActionRow()
+            row.add_item(toggle_commentary_btn)
+            row.add_item(toggle_image_btn)
+            row.add_item(save_btn)
+
             items.extend(
                 [
-                    discord.ui.ActionRow(toggle_commentary_btn, toggle_image_btn, save_btn),
+                    row,
                     discord.ui.TextDisplay(f"-# 여백 · {self.mode_label} · {get_kst_date_key()}"),
                 ]
             )
@@ -456,15 +544,38 @@ if HAS_COMPONENTS_V2:
             )
             self.add_item(container)
 
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            item: discord.ui.Item[Any],
+        ) -> None:
+            print(f"[여백] SingleCardV2View 오류 ({type(error).__name__}): {error}")
+            traceback.print_exc()
+            await _send_ephemeral_error(
+                interaction,
+                f"카드를 갱신하는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
+            )
+
         async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
             self.expanded = not self.expanded
+            files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
-            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+            await interaction.edit_original_response(view=self, attachments=files)
 
         async def _on_toggle_image(self, interaction: discord.Interaction) -> None:
+            if not self.show_image and not HAS_PIL:
+                await interaction.response.send_message(
+                    "카드 이미지 렌더링 패키지(Pillow)가 아직 설치되지 않았습니다. 봇주가 `!여백` 또는 `.venv/bin/pip install --upgrade -r requirements.txt` 를 실행해 주세요.",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.defer()
             self.show_image = not self.show_image
+            files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
-            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+            await interaction.edit_original_response(view=self, attachments=files)
 
         async def _on_save(self, interaction: discord.Interaction) -> None:
             if interaction.user.id != self.author_id:
@@ -502,37 +613,41 @@ if HAS_COMPONENTS_V2:
                 f"{idx + 1}_{card['code']}_{'rev' if rev else 'up'}.png"
                 for idx, (_, card, rev) in enumerate(drawn)
             ]
+            self._cached_pngs: dict[str, bytes] = {}
             self._render()
 
-        def _build_attachments(self) -> list[discord.File]:
+        def _build_attachments_sync(self) -> list[discord.File]:
             if not self.show_images:
                 return []
             files: list[discord.File] = []
             for (position, card, is_reversed), fname in zip(self.drawn, self.image_filenames):
-                png_bytes = render_card_png_bytes(card, is_reversed, position_label=position)
-                files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
+                if fname not in self._cached_pngs:
+                    self._cached_pngs[fname] = render_card_png_bytes(
+                        card,
+                        is_reversed,
+                        position_label=position,
+                    )
+                files.append(discord.File(io.BytesIO(self._cached_pngs[fname]), filename=fname))
             return files
 
         def _render(self) -> None:
             self.clear_items()
 
-            toggle_commentary_btn = discord.ui.Button(
+            toggle_commentary_btn = ActionButton(
                 label="해설 접기" if self.expanded else "세 장 해설 펼치기",
                 style=discord.ButtonStyle.secondary if self.expanded else discord.ButtonStyle.primary,
+                handler=self._on_toggle_commentary,
             )
-            toggle_commentary_btn.callback = self._on_toggle_commentary
-
-            toggle_images_btn = discord.ui.Button(
+            toggle_images_btn = ActionButton(
                 label="카드 이미지 접기" if self.show_images else "카드 이미지 펼치기 (3장)",
                 style=discord.ButtonStyle.secondary,
+                handler=self._on_toggle_images,
             )
-            toggle_images_btn.callback = self._on_toggle_images
-
-            save_btn = discord.ui.Button(
+            save_btn = ActionButton(
                 label="세 장 책갈피 남기기",
                 style=discord.ButtonStyle.secondary,
+                handler=self._on_save,
             )
-            save_btn.callback = self._on_save
 
             items: list[Any] = [
                 discord.ui.TextDisplay(
@@ -558,7 +673,7 @@ if HAS_COMPONENTS_V2:
             if self.show_images:
                 gallery_items = [
                     discord.MediaGalleryItem(
-                        media=f"attachment://{fname}",
+                        f"attachment://{fname}",
                         description=f"[{pos}] {card['nameKr']} ({'역방향' if rev else '정방향'})",
                     )
                     for (pos, card, rev), fname in zip(self.drawn, self.image_filenames)
@@ -578,9 +693,14 @@ if HAS_COMPONENTS_V2:
                     ]
                 )
 
+            row = discord.ui.ActionRow()
+            row.add_item(toggle_commentary_btn)
+            row.add_item(toggle_images_btn)
+            row.add_item(save_btn)
+
             items.extend(
                 [
-                    discord.ui.ActionRow(toggle_commentary_btn, toggle_images_btn, save_btn),
+                    row,
                     discord.ui.TextDisplay(
                         f"-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로 · {get_kst_date_key()}"
                     ),
@@ -590,15 +710,38 @@ if HAS_COMPONENTS_V2:
             container = discord.ui.Container(*items, accent_colour=COLOR_PAPER)
             self.add_item(container)
 
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            item: discord.ui.Item[Any],
+        ) -> None:
+            print(f"[여백] ThreeCardsV2View 오류 ({type(error).__name__}): {error}")
+            traceback.print_exc()
+            await _send_ephemeral_error(
+                interaction,
+                f"세 장 카드를 갱신하는 중 오류가 발생했습니다: `{type(error).__name__}: {error}`",
+            )
+
         async def _on_toggle_commentary(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
             self.expanded = not self.expanded
+            files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
-            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+            await interaction.edit_original_response(view=self, attachments=files)
 
         async def _on_toggle_images(self, interaction: discord.Interaction) -> None:
+            if not self.show_images and not HAS_PIL:
+                await interaction.response.send_message(
+                    "카드 이미지 렌더링 패키지(Pillow)가 아직 설치되지 않았습니다. 봇주가 `!여백` 또는 `.venv/bin/pip install --upgrade -r requirements.txt` 를 실행해 주세요.",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.defer()
             self.show_images = not self.show_images
+            files = await asyncio.to_thread(self._build_attachments_sync)
             self._render()
-            await interaction.response.edit_message(view=self, attachments=self._build_attachments())
+            await interaction.edit_original_response(view=self, attachments=files)
 
         async def _on_save(self, interaction: discord.Interaction) -> None:
             if interaction.user.id != self.author_id:
@@ -740,7 +883,7 @@ class BookmarkBrowserView(discord.ui.View):
 class YeobaekBot(commands.Bot):
     def __init__(self) -> None:
         intents = discord.Intents.default()
-        intents.message_content = True  # !버전, !업데이트 접두사 명령어 인식용
+        intents.message_content = True  # !버전, !여백 접두사 명령어 인식용
 
         super().__init__(
             command_prefix="!",
@@ -780,7 +923,10 @@ class YeobaekBot(commands.Bot):
             print("[여백] 전역 슬래시 명령어 동기화 완료")
 
     async def on_ready(self) -> None:
-        print(f"[여백] 로그인 완료: {self.user} (총 {len(self.deck)}장 덱 로드)")
+        print(
+            f"[여백] 로그인 완료: {self.user} (총 {len(self.deck)}장 덱 · "
+            f"discord.py {discord.__version__} · V2={HAS_COMPONENTS_V2} · Pillow={HAS_PIL})"
+        )
         if not self.rotate_status.is_running():
             self.rotate_status.start()
         await self._send_post_restart_notice()
@@ -821,6 +967,20 @@ class YeobaekBot(commands.Bot):
 
 
 bot = YeobaekBot()
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError,
+) -> None:
+    original = getattr(error, "original", error)
+    print(f"[여백] 슬래시 명령어 오류 ({type(original).__name__}): {original}")
+    traceback.print_exc()
+    await _send_ephemeral_error(
+        interaction,
+        f"명령어를 실행하는 중 오류가 발생했습니다: `{type(original).__name__}: {original}`",
+    )
 
 
 @bot.tree.command(name="오늘의카드", description="하루 한 장, 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
@@ -868,12 +1028,19 @@ async def slash_daily_card(
         await interaction.response.send_message(view=v2_view)
     else:
         embed = build_single_card_embed(card, is_reversed, mode_label, expanded=False)
+        fallback_filename = f"{card['code']}_{'rev' if is_reversed else 'up'}.png"
         fallback_view = SaveBookmarkView(
             storage=bot.storage,
             author_id=interaction.user.id,
             spread_type="daily",
             cards_payload=cards_payload,
             embed_builder=lambda exp: build_single_card_embed(card, is_reversed, mode_label, expanded=exp),
+            image_builder=lambda: [
+                discord.File(
+                    io.BytesIO(render_card_png_bytes(card, is_reversed, position_label="오늘의 문장")),
+                    filename=fallback_filename,
+                )
+            ],
         )
         await interaction.response.send_message(embed=embed, view=fallback_view)
 
@@ -912,6 +1079,13 @@ async def slash_three_cards(interaction: discord.Interaction) -> None:
             spread_type="three",
             cards_payload=cards_payload,
             embed_builder=lambda exp: build_three_cards_embed(drawn, expanded=exp),
+            image_builder=lambda: [
+                discord.File(
+                    io.BytesIO(render_card_png_bytes(c, rev, position_label=pos)),
+                    filename=f"{idx + 1}_{c['code']}_{'rev' if rev else 'up'}.png",
+                )
+                for idx, (pos, c, rev) in enumerate(drawn)
+            ],
             button_label="세 장 모두 책갈피에 남기기",
         )
         await interaction.response.send_message(embed=embed, view=fallback_view)
@@ -956,7 +1130,7 @@ async def prefix_version(ctx: commands.Context) -> None:
             description=(
                 "현재 폴더가 Git 저장소로 연결되어 있지 않습니다.\n"
                 "우분투 서버에서 `git init && git remote add origin <GitHub주소>` 로 연결하면 "
-                "`!버전` 과 `!업데이트` 를 바로 사용하실 수 있습니다."
+                "`!버전` 과 `!여백` 을 바로 사용하실 수 있습니다."
             ),
             color=COLOR_SYNC_WARN,
         )
@@ -1007,26 +1181,35 @@ async def prefix_version(ctx: commands.Context) -> None:
     if report["pending_commits"]:
         pending_text = "\n".join(report["pending_commits"])
         embed.add_field(
-            name=f"미반영 원격 커밋 ({report['behind']}건) — !업데이트 로 반영",
+            name=f"미반영 원격 커밋 ({report['behind']}건) — !여백 으로 반영",
             value=pending_text[:1000],
             inline=False,
         )
 
-    runtime_mode = "systemd 24시간 서비스" if os.getenv("INVOCATION_ID") else "수동 실행"
+    if os.getenv("INVOCATION_ID"):
+        runtime_mode = "systemd 24시간 서비스"
+    elif os.getenv("YEOBAEK_WATCHDOG"):
+        runtime_mode = "백그라운드 24시간 구동"
+    else:
+        runtime_mode = "수동 실행"
     embed.set_footer(
-        text=f"가동 시간: {format_uptime(bot.started_at)} · 실행 방식: {runtime_mode} · 덱 {len(bot.deck)}장"
+        text=(
+            f"가동 시간: {format_uptime(bot.started_at)} · 실행 방식: {runtime_mode} · "
+            f"V2 {'ON' if HAS_COMPONENTS_V2 else 'OFF'} · 이미지 {'ON' if HAS_PIL else 'OFF'}"
+        )
     )
     await ctx.reply(embed=embed, mention_author=False)
 
 
-@bot.command(name="업데이트")
+@bot.command(name="여백")
 async def prefix_update(ctx: commands.Context) -> None:
     if not await bot.check_is_bot_owner(ctx.author):
         await ctx.reply("이 명령어는 봇주만 사용할 수 있습니다.", mention_author=False)
         return
 
-    status_msg = await ctx.reply("GitHub 원격 저장소의 변경 사항을 확인하는 중입니다...", mention_author=False)
-    result = await perform_manual_update(BASE_DIR, sys.executable)
+    status_msg = await ctx.reply("GitHub 원격 저장소의 변경 사항과 패키지를 확인하는 중입니다...", mention_author=False)
+    needs_pkg_repair = (not HAS_COMPONENTS_V2) or (not HAS_PIL)
+    result = await perform_manual_update(BASE_DIR, sys.executable, force_pip=needs_pkg_repair)
 
     if not result["ok"]:
         embed = discord.Embed(
@@ -1049,8 +1232,8 @@ async def prefix_update(ctx: commands.Context) -> None:
         await status_msg.edit(content=None, embed=embed)
         return
 
-    applied_summary = "\n".join(result["pulled_commits"]) if result["pulled_commits"] else "변경 사항이 반영되었습니다."
-    pip_note = "\n· `requirements.txt` 변경 감지 → 가상환경 패키지 자동 동기화 완료" if result["pip_updated"] else ""
+    applied_summary = "\n".join(result["pulled_commits"]) if result["pulled_commits"] else "패키지 및 환경 동기화가 반영되었습니다."
+    pip_note = "\n· `requirements.txt` 패키지 자동 업그레이드/동기화 완료" if result["pip_updated"] else ""
 
     embed = discord.Embed(
         title="GitHub 업데이트 반영 완료 — 잠시 후 재시작합니다",
@@ -1076,8 +1259,8 @@ async def prefix_update(ctx: commands.Context) -> None:
     )
 
     await asyncio.sleep(1.5)
-    if os.getenv("INVOCATION_ID"):
-        # systemd Restart=always 가 프로세스 종료를 감지해 약 5초 내 새 코드로 자동 재기동합니다.
+    if os.getenv("INVOCATION_ID") or os.getenv("YEOBAEK_WATCHDOG"):
+        # systemd 또는 watchdog.sh 가 프로세스 종료를 감지해 약 5초 내 새 코드로 자동 재기동합니다.
         await bot.close()
         os._exit(0)
     else:
