@@ -406,6 +406,14 @@ class BookmarkStorage:
         safe_pages = max(0, int(delta_pages))
 
         async with aiosqlite.connect(self.db_path) as db:
+            prev_cur = await db.execute(
+                "SELECT total_pages FROM user_ranks WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            )
+            prev_row = await prev_cur.fetchone()
+            prev_total = int(prev_row[0]) if prev_row else 0
+            old_level = self.compute_level_progress(prev_total)[0]
+
             await db.execute(
                 """
                 INSERT INTO user_ranks (
@@ -435,7 +443,15 @@ class BookmarkStorage:
                 ),
             )
             await db.commit()
-        return await self.get_rank_profile(guild_id, user_id, display_name=display_name)
+
+        profile = await self.get_rank_profile(guild_id, user_id, display_name=display_name)
+        new_level = int(profile["level"])
+        profile["old_level"] = old_level
+        profile["new_level"] = new_level
+        profile["leveled_up"] = bool(prev_row is not None and new_level > old_level) or (
+            prev_row is None and new_level > 1
+        )
+        return profile
 
     async def get_rank_profile(
         self,
@@ -477,6 +493,7 @@ class BookmarkStorage:
             total_row = await total_cur.fetchone()
             total_members = int(total_row["cnt"]) if total_row else 0
 
+            pages_to_next_rank = 0
             if row is not None:
                 rank_cur = await db.execute(
                     """
@@ -489,9 +506,34 @@ class BookmarkStorage:
                 )
                 rank_row = await rank_cur.fetchone()
                 rank_position = (int(rank_row["ahead"]) if rank_row else 0) + 1
+
+                if rank_position > 1:
+                    ahead_cur = await db.execute(
+                        """
+                        SELECT total_pages
+                        FROM user_ranks
+                        WHERE guild_id = ?
+                          AND (total_pages > ? OR (total_pages = ? AND user_id < ?))
+                        ORDER BY total_pages ASC, user_id DESC
+                        LIMIT 1
+                        """,
+                        (guild_id, total_pages, total_pages, user_id),
+                    )
+                    ahead_row = await ahead_cur.fetchone()
+                    if ahead_row is not None:
+                        ahead_pages = int(ahead_row["total_pages"])
+                        pages_to_next_rank = max(1, ahead_pages - total_pages)
             else:
                 rank_position = total_members + 1
                 total_members = max(total_members, 1)
+                if total_members > 0:
+                    min_cur = await db.execute(
+                        "SELECT MIN(total_pages) AS min_p FROM user_ranks WHERE guild_id = ?",
+                        (guild_id,),
+                    )
+                    min_row = await min_cur.fetchone()
+                    if min_row is not None and min_row["min_p"] is not None:
+                        pages_to_next_rank = max(1, int(min_row["min_p"]) - total_pages)
 
         level, current_pages, needed_pages, progress_pct = self.compute_level_progress(total_pages)
         return {
@@ -505,6 +547,7 @@ class BookmarkStorage:
             "progress_pct": progress_pct,
             "rank_position": rank_position,
             "total_members": total_members,
+            "pages_to_next_rank": pages_to_next_rank,
             "message_count": message_count,
             "attendance_count": attendance_count,
             "tarot_count": tarot_count,
@@ -512,17 +555,52 @@ class BookmarkStorage:
         }
 
     async def get_leaderboard(self, guild_id: int, limit: int = 10) -> list[dict[str, Any]]:
+        page_data = await self.get_leaderboard_page(
+            guild_id=guild_id,
+            sort_by="pages",
+            page=1,
+            per_page=max(1, int(limit)),
+        )
+        return page_data["entries"]
+
+    async def get_leaderboard_page(
+        self,
+        guild_id: int,
+        sort_by: str = "pages",
+        page: int = 1,
+        per_page: int = 10,
+    ) -> dict[str, Any]:
+        order_map = {
+            "pages": "total_pages DESC, user_id ASC",
+            "attendance": "attendance_count DESC, total_pages DESC, user_id ASC",
+            "tarot": "tarot_count DESC, total_pages DESC, user_id ASC",
+            "message": "message_count DESC, total_pages DESC, user_id ASC",
+        }
+        safe_sort = sort_by if sort_by in order_map else "pages"
+        order_clause = order_map[safe_sort]
+        safe_per_page = max(1, min(20, int(per_page)))
+
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
+            cnt_cur = await db.execute(
+                "SELECT COUNT(*) AS cnt FROM user_ranks WHERE guild_id = ?",
+                (guild_id,),
+            )
+            cnt_row = await cnt_cur.fetchone()
+            total_members = int(cnt_row["cnt"]) if cnt_row else 0
+            total_pages_count = max(1, (total_members + safe_per_page - 1) // safe_per_page)
+            safe_page = max(1, min(int(page), total_pages_count))
+            offset = (safe_page - 1) * safe_per_page
+
             cur = await db.execute(
-                """
+                f"""
                 SELECT user_id, display_name, total_pages, message_count, attendance_count, tarot_count, bookmark_count
                 FROM user_ranks
                 WHERE guild_id = ?
-                ORDER BY total_pages DESC, user_id ASC
-                LIMIT ?
+                ORDER BY {order_clause}
+                LIMIT ? OFFSET ?
                 """,
-                (guild_id, limit),
+                (guild_id, safe_per_page, offset),
             )
             rows = await cur.fetchall()
 
@@ -545,7 +623,13 @@ class BookmarkStorage:
                     "bookmark_count": int(row["bookmark_count"]),
                 }
             )
-        return results
+        return {
+            "entries": results,
+            "page": safe_page,
+            "total_pages_count": total_pages_count,
+            "total_members": total_members,
+            "sort_by": safe_sort,
+        }
 
     async def record_arcana_draws(self, user_id: int, arcanas: list[str]) -> None:
         valid = [a for a in arcanas if a in ("major", "wands", "cups", "swords", "pentacles")]

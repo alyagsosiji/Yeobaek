@@ -457,14 +457,28 @@ def render_rank_card_png_bytes(
     reader_name: str,
     tier_title: str,
     avatar_bytes: bytes | None = None,
+    solar_term: dict[str, Any] | None = None,
+    next_tier: dict[str, Any] | None = None,
 ) -> bytes:
-    """여백 서재 랭크 카드 — 고서 장서표(Ex-Libris) 스타일 PNG 렌더링 (900x320)"""
+    """여백 서재 랭크 카드 — 24절기 잉크 팔레트 고서 장서표(Ex-Libris) PNG 렌더링 (900x360)"""
     if not HAS_PIL:
         raise RuntimeError(
             "Pillow 라이브러리가 설치되어 있지 않습니다. .venv/bin/pip install --upgrade -r requirements.txt 를 실행해 주세요."
         )
 
-    width, height = 900, 320
+    if solar_term and solar_term.get("season") in SEASONAL_PALETTES:
+        palette = SEASONAL_PALETTES[str(solar_term["season"])]
+        primary_color = palette["primary"]
+        accent_color = palette["accent"]
+        seal_fill = palette["fill"]
+        term_label = f"{solar_term.get('name', '')}({solar_term.get('hanja', '')})"
+    else:
+        primary_color = COLOR_UPRIGHT
+        accent_color = COLOR_BRONZE
+        seal_fill = (235, 243, 237)
+        term_label = ""
+
+    width, height = 900, 360
     img = Image.new("RGB", (width, height), PAPER_BG)
     draw = ImageDraw.Draw(img)
 
@@ -473,10 +487,10 @@ def render_rank_card_png_bytes(
     draw.line((266, 28, 266, height - 28), fill=INK_BORDER, width=1)
 
     # 이중 고서 테두리 및 네 모서리 잉크 점
-    draw.rectangle((18, 18, width - 18, height - 18), outline=COLOR_UPRIGHT, width=3)
-    draw.rectangle((28, 28, width - 28, height - 28), outline=COLOR_BRONZE, width=1)
+    draw.rectangle((18, 18, width - 18, height - 18), outline=primary_color, width=3)
+    draw.rectangle((28, 28, width - 28, height - 28), outline=accent_color, width=1)
     for x, y in ((28, 28), (width - 28, 28), (28, height - 28), (width - 28, height - 28)):
-        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=COLOR_UPRIGHT)
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=primary_color)
 
     font_latin_sm = _load_font(LATIN_FONT_CANDIDATES, 13, prefer_kr=False)
     font_rank_num = _load_font(LATIN_FONT_CANDIDATES, 26, prefer_kr=False)
@@ -484,10 +498,11 @@ def render_rank_card_png_bytes(
     font_tier = _load_font(KR_FONT_CANDIDATES, 18, prefer_kr=True)
     font_meta = _load_font(KR_FONT_CANDIDATES, 15, prefer_kr=True)
     font_bar = _load_font(KR_FONT_CANDIDATES, 14, prefer_kr=True)
+    font_sub = _load_font(KR_FONT_CANDIDATES, 13, prefer_kr=True)
     font_seal = _load_font(KR_FONT_CANDIDATES, 42, prefer_kr=True)
 
     # 좌측 원형 프로필 아바타 (없으면 서재 도장 모노그램)
-    avatar_cx, avatar_cy = 142, 148
+    avatar_cx, avatar_cy = 142, 156
     avatar_r = 76
     pasted_avatar = False
     if avatar_bytes:
@@ -512,65 +527,83 @@ def render_rank_card_png_bytes(
     if not pasted_avatar:
         draw.ellipse(
             (avatar_cx - avatar_r, avatar_cy - avatar_r, avatar_cx + avatar_r, avatar_cy + avatar_r),
-            fill=(235, 243, 237),
+            fill=seal_fill,
         )
         initial = (reader_name.strip()[:1] or "여")
-        _draw_centered_text(draw, avatar_cx, avatar_cy, initial, font_seal, COLOR_UPRIGHT)
+        _draw_centered_text(draw, avatar_cx, avatar_cy, initial, font_seal, primary_color)
 
     # 아바타 이중 프레임
     draw.ellipse(
         (avatar_cx - avatar_r - 5, avatar_cy - avatar_r - 5, avatar_cx + avatar_r + 5, avatar_cy + avatar_r + 5),
-        outline=COLOR_UPRIGHT,
+        outline=primary_color,
         width=3,
     )
     draw.ellipse(
         (avatar_cx - avatar_r - 11, avatar_cy - avatar_r - 11, avatar_cx + avatar_r + 11, avatar_cy + avatar_r + 11),
-        outline=COLOR_BRONZE,
+        outline=accent_color,
         width=1,
     )
     _draw_centered_text(
         draw,
         avatar_cx,
-        256,
+        266,
         f"제{profile.get('level', 1)}권",
         font_tier,
-        COLOR_UPRIGHT,
+        primary_color,
     )
+    if term_label:
+        _draw_centered_text(
+            draw,
+            avatar_cx,
+            296,
+            f"{term_label} 서재",
+            font_sub,
+            INK_MUTED,
+        )
 
     # 우측 정보 영역
     rx = 304
-    rx_end = width - 56
+    rx_end = width - 52
 
-    draw.text((rx, 52), "YEOBAEK READING ROOM · EX-LIBRIS RANK", fill=COLOR_BRONZE, font=font_latin_sm)
+    draw.text((rx, 50), "YEOBAEK READING ROOM · EX-LIBRIS RANK", fill=accent_color, font=font_latin_sm)
 
-    # 우상단 순위 표기 (RANK #N)
-    rank_text = f"RANK #{profile.get('rank_position', 1)}"
+    # 우상단 순위 표기 (RANK #N / M명 + 앞 순위 격차)
+    rank_pos = int(profile.get("rank_position", 1))
+    total_members = max(1, int(profile.get("total_members", 1)))
+    gap = int(profile.get("pages_to_next_rank", 0))
+    rank_text = f"RANK #{rank_pos}"
     rank_bbox = draw.textbbox((0, 0), rank_text, font=font_rank_num)
     rank_w = rank_bbox[2] - rank_bbox[0]
-    draw.text((rx_end - rank_w, 46), rank_text, fill=COLOR_UPRIGHT, font=font_rank_num)
+    draw.text((rx_end - rank_w, 44), rank_text, fill=primary_color, font=font_rank_num)
+
+    rank_sub = f"{total_members}명 중 1위" if rank_pos == 1 else f"{total_members}명 중 · #{rank_pos - 1}위까지 {gap:,}쪽"
+    sub_bbox = draw.textbbox((0, 0), rank_sub, font=font_sub)
+    sub_w = sub_bbox[2] - sub_bbox[0]
+    draw.text((rx_end - sub_w, 76), rank_sub, fill=INK_MUTED, font=font_sub)
 
     # 독자 이름 & 칭호
     safe_name = (reader_name or "여백의 독자")[:18]
-    draw.text((rx, 86), safe_name, fill=INK_DARK, font=font_name)
+    draw.text((rx, 84), safe_name, fill=INK_DARK, font=font_name)
     draw.text(
-        (rx, 130),
+        (rx, 128),
         f"제{profile.get('level', 1)}권  ·  {tier_title}",
-        fill=COLOR_UPRIGHT,
+        fill=primary_color,
         font=font_tier,
     )
 
-    # 활동 카운터
+    # 활동 카운터 (책갈피 포함 4종 + 누적 쪽수)
     stats_text = (
-        f"누적 {int(profile.get('total_pages', 0)):,}쪽   ·   "
-        f"출석 {int(profile.get('attendance_count', 0))}일   ·   "
-        f"타로 {int(profile.get('tarot_count', 0))}회   ·   "
-        f"대화 {int(profile.get('message_count', 0))}회"
+        f"누적 {int(profile.get('total_pages', 0)):,}쪽  ·  "
+        f"출석 {int(profile.get('attendance_count', 0))}일  ·  "
+        f"타로 {int(profile.get('tarot_count', 0))}회  ·  "
+        f"대화 {int(profile.get('message_count', 0))}회  ·  "
+        f"책갈피 {int(profile.get('bookmark_count', 0))}건"
     )
-    draw.text((rx, 168), stats_text, fill=INK_MUTED, font=font_meta)
+    draw.text((rx, 166), stats_text, fill=INK_MUTED, font=font_meta)
 
     # 진행 바 (쪽수 / 다음 권)
-    bar_x0, bar_y0 = rx, 214
-    bar_x1, bar_y1 = rx_end, 238
+    bar_x0, bar_y0 = rx, 212
+    bar_x1, bar_y1 = rx_end, 236
     bar_w = bar_x1 - bar_x0
     current_p = int(profile.get("current_pages", 0))
     needed_p = max(1, int(profile.get("needed_pages", 100)))
@@ -579,15 +612,26 @@ def render_rank_card_png_bytes(
 
     draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(235, 229, 218), outline=INK_BORDER, width=1)
     if fill_w > 0:
-        draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=12, fill=COLOR_UPRIGHT)
+        draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=12, fill=primary_color)
 
     pct = int(profile.get("progress_pct", 0))
     progress_left = f"{current_p:,} / {needed_p:,} 쪽"
     progress_right = f"다음 권까지 {max(0, needed_p - current_p):,}쪽 ({pct}%)"
-    draw.text((bar_x0, 252), progress_left, fill=INK_DARK, font=font_bar)
+    draw.text((bar_x0, 248), progress_left, fill=INK_DARK, font=font_bar)
     pr_bbox = draw.textbbox((0, 0), progress_right, font=font_bar)
     pr_w = pr_bbox[2] - pr_bbox[0]
-    draw.text((bar_x1 - pr_w, 252), progress_right, fill=INK_MUTED, font=font_bar)
+    draw.text((bar_x1 - pr_w, 248), progress_right, fill=INK_MUTED, font=font_bar)
+
+    # 하단 다음 칭호 이정표 구분선
+    draw.line((rx, 282, rx_end, 282), fill=INK_BORDER, width=1)
+    if next_tier:
+        milestone_text = (
+            f"다음 칭호 · 제{next_tier['target_level']}권 「{next_tier['title']}」까지 "
+            f"{next_tier['levels_left']}권 · {int(next_tier['pages_left']):,}쪽 남음"
+        )
+    else:
+        milestone_text = "최고 칭호 「여백의 고전」 도달 · 서재의 모든 계절을 품은 독자"
+    draw.text((rx, 296), milestone_text, fill=INK_MUTED, font=font_sub)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")

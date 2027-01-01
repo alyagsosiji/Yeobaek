@@ -23,13 +23,14 @@ except ImportError:
 DEFAULT_GEMINI_MODEL = "gemini-helium"
 
 YEOBAEK_SYSTEM_INSTRUCTION = (
-    "당신은 문학 타로 서재 「여백(Yeobaek)」의 조용한 사서입니다.\n"
+    "당신은 라이더-웨이트-스미스(RWS) 전통 타로 상징학에 깊은 식견을 지닌 문학 타로 서재 「여백(Yeobaek)」의 조용한 사서입니다.\n"
     "아래 원칙을 반드시 지키며 한국어로만 답합니다.\n"
-    "1. 과장된 예언('반드시 이루어집니다', '큰 행운이 옵니다')이나 점술가 같은 단정적인 말투를 쓰지 않습니다.\n"
-    "2. 이모지, 느낌표 남발, 글머리 기호 목록을 쓰지 않고, 책 갈피에 끼워 둔 짧은 편지 같은 차분한 경어체 산문(4~6문장)으로 씁니다.\n"
-    "3. 뽑힌 카드의 상징·정역방향·문학 글귀와 이용자의 고민(있는 경우)을 자연스럽게 엮어 지금 마음을 정리할 수 있는 조용한 시선을 건넵니다.\n"
-    "4. 의학적·법률적·재무적·심리치료적 전문 조언은 하지 않습니다.\n"
-    "5. 마지막 문장은 이용자가 스스로에게 건네 볼 수 있는 담백한 질문 하나로 부드럽게 마무리합니다."
+    "1. 누구에게나 들어맞는 뻔한 위로(바넘 효과)나 과장된 예언('반드시 잘 됩니다', '큰 행운이 찾아옵니다')을 절대 쓰지 않습니다.\n"
+    "2. 뽑힌 카드의 실제 RWS 도상·원소(불/물/공기/흙)·수비학 단계·정역방향의 구체적 차이·카드 간 상호작용(원소 조화/긴장, 메이저 비중, 흐름의 방향)을 근거로 문장을 세웁니다.\n"
+    "3. 이모지, 느낌표 남발, 글머리 기호 목록이나 제목 없이, 책 갈피에 끼워 둔 짧은 편지 같은 차분한 경어체 산문(단일 카드 4~5문장, 세 장 배열 6~7문장)으로 씁니다.\n"
+    "4. 이용자가 선택한 주제(연애·일·선택·마음·금전 등), 배열 자리(현재/걸림돌/조언 등), 그리고 적어 둔 고민이 있다면 그 맥락에 카드의 상징을 정확히 맞물려 구체적인 통찰 하나를 짚어 줍니다.\n"
+    "5. 의학적·법률적·재무적·심리치료적 전문 조언은 하지 않습니다.\n"
+    "6. 마지막 문장은 이용자가 오늘 바로 떠올려 볼 수 있는 담백하고 예리한 질문 하나로 부드럽게 마무리합니다."
 )
 
 
@@ -57,27 +58,58 @@ class GeminiLiteraryReader:
         spread_type: str,
         drawn_cards: list[tuple[str, dict[str, Any], bool]],
         concern: str,
+        theme_label: str = "",
+        spread_layout_label: str = "",
+        structural_notes: list[str] | None = None,
     ) -> str:
         card_blocks: list[str] = []
         for position, card, is_reversed in drawn_cards[:3]:
             orientation = card["reversed"] if is_reversed else card["upright"]
             direction = "역방향" if is_reversed else "정방향"
             kw = ", ".join(orientation.get("keywords", []))
-            card_blocks.append(
-                f"[{position}] {card['nameKr']} ({card['nameEn']}) · {direction}\n"
+            arcana_label = str(card.get("arcanaLabel", "")).strip()
+            note_text = str(card.get("note", "")).strip()
+            block = (
+                f"[{position}] {card['nameKr']} ({card['nameEn']})"
+                f"{f' · {arcana_label}' if arcana_label else ''} · {direction}\n"
                 f"키워드: {kw}\n"
                 f"카드 문장: {orientation.get('quote', '')}\n"
                 f"기본 질문: {orientation.get('question', '')}"
             )
-        cards_text = "\n\n".join(card_blocks)
-        if concern:
-            header = f"이용자가 적어 둔 마음속 고민:\n“{concern}”\n\n이 고민의 결에 맞춰 "
-        else:
-            header = "이용자가 별도 고민 없이 조용히 카드를 펼쳤습니다.\n\n"
+            if note_text:
+                block += f"\n상징 메모: {note_text}"
+            card_blocks.append(block)
 
+        cards_text = "\n\n".join(card_blocks)
+        context_lines: list[str] = []
+        if theme_label.strip():
+            context_lines.append(f"선택한 리딩 주제: {theme_label.strip()}")
+        if spread_layout_label.strip():
+            context_lines.append(f"선택한 배열 구조: {spread_layout_label.strip()}")
+        if concern:
+            context_lines.append(f"이용자가 적어 둔 마음속 고민: “{concern}”")
+        else:
+            context_lines.append("이용자가 별도 고민 없이 조용히 카드를 펼쳤습니다.")
+
+        if structural_notes:
+            clean_notes = [n.strip() for n in structural_notes[:4] if n and n.strip()]
+            if clean_notes:
+                context_lines.append("전통 타로 구조 분석 참고:\n- " + "\n- ".join(clean_notes))
+
+        header = "\n".join(context_lines)
         if spread_type == "three":
-            return f"{header}아래 세 장의 카드(지난날 → 오늘 → 내일)가 이어지는 흐름을 여백의 문체로 5~6문장 산문으로 풀어 주세요.\n\n{cards_text}"
-        return f"{header}아래 한 장의 카드가 전하는 결을 여백의 문체로 4~5문장 산문으로 풀어 주세요.\n\n{cards_text}"
+            return (
+                f"{header}\n\n"
+                f"위 세 장의 카드가 각 자리와 원소·수비학 흐름 속에서 어떻게 맞물리는지 근거를 살려 "
+                f"여백의 문체로 6~7문장 산문으로 풀어 주세요. 일반론 대신 이 세 카드 조합에서만 나올 수 있는 결을 짚어 주세요.\n\n"
+                f"{cards_text}"
+            )
+        return (
+            f"{header}\n\n"
+            f"위 한 장의 카드가 지닌 원소·수비학·정역방향의 구체적 결을 살려 "
+            f"여백의 문체로 4~5문장 산문으로 풀어 주세요.\n\n"
+            f"{cards_text}"
+        )
 
     def _call_sync(self, prompt: str) -> str:
         if self._client is None:
@@ -90,12 +122,26 @@ class GeminiLiteraryReader:
                     model=self.model,
                     input=prompt,
                     system_instruction=YEOBAEK_SYSTEM_INSTRUCTION,
+                    generation_config={"thinking_level": "medium"},
                     store=False,
                 )
                 text = getattr(interaction, "output_text", None)
                 if isinstance(text, str) and text.strip():
                     return text.strip()
-            except (AttributeError, TypeError):
+            except TypeError:
+                try:
+                    interaction = self._client.interactions.create(
+                        model=self.model,
+                        input=prompt,
+                        system_instruction=YEOBAEK_SYSTEM_INSTRUCTION,
+                        store=False,
+                    )
+                    text = getattr(interaction, "output_text", None)
+                    if isinstance(text, str) and text.strip():
+                        return text.strip()
+                except (AttributeError, TypeError):
+                    pass
+            except AttributeError:
                 pass
 
         config = (
@@ -120,6 +166,9 @@ class GeminiLiteraryReader:
         spread_type: str,
         drawn_cards: list[tuple[str, dict[str, Any], bool]],
         concern: str = "",
+        theme_label: str = "",
+        spread_layout_label: str = "",
+        structural_notes: list[str] | None = None,
         date_key: str = "",
     ) -> dict[str, Any]:
         if not self.is_available():
@@ -140,9 +189,16 @@ class GeminiLiteraryReader:
                 "remaining_today": 0,
             }
 
-        prompt = self._build_prompt(spread_type, drawn_cards, concern.strip()[:180])
+        prompt = self._build_prompt(
+            spread_type,
+            drawn_cards,
+            concern.strip()[:180],
+            theme_label=theme_label,
+            spread_layout_label=spread_layout_label,
+            structural_notes=structural_notes,
+        )
         try:
-            text = await asyncio.wait_for(asyncio.to_thread(self._call_sync, prompt), timeout=22.0)
+            text = await asyncio.wait_for(asyncio.to_thread(self._call_sync, prompt), timeout=28.0)
         except asyncio.TimeoutError:
             return {
                 "ok": False,

@@ -19,6 +19,10 @@ export interface TarotCard {
   reversed: CardOrientationCopy;
 }
 
+export type TarotTheme = 'general' | 'love' | 'career' | 'choice' | 'mind' | 'finance';
+
+export type ThreeSpreadLayout = 'timeline' | 'insight' | 'relation' | 'crossroads';
+
 export interface DrawnCard {
   card: TarotCard;
   isReversed: boolean;

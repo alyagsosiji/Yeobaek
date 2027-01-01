@@ -19,20 +19,30 @@ import {
   X,
 } from 'lucide-react';
 import {
+  TAROT_THEMES,
+  THREE_SPREAD_LAYOUTS,
   buildCardCommentary,
   buildThreeSpreadCommentary,
   drawDailyCard,
   drawRandomCard,
   drawThreeCardSpread,
   getKstDateKey,
+  getTarotThemeMeta,
+  getThreeSpreadLayoutMeta,
 } from '../data/tarotDeck';
-import type { BookmarkEntry, DrawnCard } from '../data/tarotTypes';
+import type {
+  BookmarkEntry,
+  DrawnCard,
+  TarotTheme,
+  ThreeSpreadLayout,
+} from '../data/tarotTypes';
 import { TarotCardArt } from './TarotCardArt';
 
 const HERO_IMAGE = '/src/assets/images/yeobaek_hero_still_life_1798703129069.jpg';
 const CARD_BACK_IMAGE = '/src/assets/images/yeobaek_card_back_1798703129876.jpg';
 
 type CommandMode = 'daily' | 'three' | 'attendance' | 'rank' | 'bookmarks' | 'owner';
+type RankSortBy = 'pages' | 'attendance' | 'tarot' | 'message';
 
 interface RankState {
   readerName: string;
@@ -45,14 +55,48 @@ interface RankState {
 
 const RANK_STORAGE_KEY = 'yeobaek_web_rank_v1';
 
+const RANK_TIERS: { minLevel: number; title: string }[] = [
+  { minLevel: 1, title: '첫 페이지를 연 독자' },
+  { minLevel: 3, title: '여백을 채우는 이' },
+  { minLevel: 6, title: '조용한 서재의 단골' },
+  { minLevel: 10, title: '계절을 기록하는 문장가' },
+  { minLevel: 15, title: '오래된 서재의 사서' },
+  { minLevel: 25, title: '달빛 아래 책장을 넘기는 이' },
+  { minLevel: 40, title: '여백의 고전' },
+];
+
+const RANK_SORT_OPTIONS: { id: RankSortBy; label: string }[] = [
+  { id: 'pages', label: '쪽수순' },
+  { id: 'attendance', label: '출석순' },
+  { id: 'tarot', label: '타로순' },
+  { id: 'message', label: '대화순' },
+];
+
 function getRankTierTitle(level: number): string {
-  if (level >= 40) return '여백의 고전';
-  if (level >= 25) return '달빛 아래 책장을 넘기는 이';
-  if (level >= 15) return '오래된 서재의 사서';
-  if (level >= 10) return '계절을 기록하는 문장가';
-  if (level >= 6) return '조용한 서재의 단골';
-  if (level >= 3) return '여백을 채우는 이';
-  return '첫 페이지를 연 독자';
+  for (let i = RANK_TIERS.length - 1; i >= 0; i -= 1) {
+    if (level >= RANK_TIERS[i].minLevel) return RANK_TIERS[i].title;
+  }
+  return RANK_TIERS[0].title;
+}
+
+function totalPagesToReachLevel(targetLevel: number): number {
+  let total = 0;
+  for (let lv = 1; lv < targetLevel; lv += 1) {
+    total += 100 + (lv - 1) * 60;
+  }
+  return total;
+}
+
+function getNextRankTierInfo(level: number, totalPages: number) {
+  const next = RANK_TIERS.find((t) => t.minLevel > level);
+  if (!next) return null;
+  const targetPages = totalPagesToReachLevel(next.minLevel);
+  return {
+    targetLevel: next.minLevel,
+    title: next.title,
+    levelsLeft: next.minLevel - level,
+    pagesLeft: Math.max(0, targetPages - totalPages),
+  };
 }
 
 function computeRankProgress(totalPages: number) {
@@ -319,6 +363,7 @@ export function SimulatorView({
 
   // /오늘의카드 state
   const [dailyType, setDailyType] = useState<'fixed' | 'random'>('fixed');
+  const [dailyTheme, setDailyTheme] = useState<TarotTheme>('general');
   const [dailyDrawn, setDailyDrawn] = useState<DrawnCard | null>(null);
   const [dailyExpanded, setDailyExpanded] = useState(false);
   const [dailyShowImage, setDailyShowImage] = useState(false);
@@ -329,6 +374,8 @@ export function SimulatorView({
   const [dailyAiOpen, setDailyAiOpen] = useState(true);
 
   // /세장뽑기 state
+  const [threeLayout, setThreeLayout] = useState<ThreeSpreadLayout>('timeline');
+  const [threeTheme, setThreeTheme] = useState<TarotTheme>('general');
   const [threeDrawn, setThreeDrawn] = useState<DrawnCard[] | null>(null);
   const [revealedCount, setRevealedCount] = useState<number>(0);
   const [threeExpanded, setThreeExpanded] = useState(false);
@@ -369,8 +416,15 @@ export function SimulatorView({
 
   // /랭크 · /순위 state
   const [rankState, setRankState] = useState<RankState>(loadInitialRankState);
+  const [rankSortBy, setRankSortBy] = useState<RankSortBy>('pages');
   const [rankDetailOpen, setRankDetailOpen] = useState(false);
+  const [rankRoadmapOpen, setRankRoadmapOpen] = useState(false);
   const [rankBoardOpen, setRankBoardOpen] = useState(false);
+  const [levelUpNotice, setLevelUpNotice] = useState<{
+    oldLevel: number;
+    newLevel: number;
+    tierTitle: string;
+  } | null>(null);
 
   useEffect(() => {
     try {
@@ -390,28 +444,59 @@ export function SimulatorView({
 
   const attendanceStats = computeAttendanceStats(attendanceRecords, todayKey);
   const rankProgress = computeRankProgress(rankState.totalPages);
+  const nextTierInfo = getNextRankTierInfo(rankProgress.level, rankState.totalPages);
 
-  const sampleLeaderboard = [
-    { name: '서재지기', pages: 780, isSelf: false },
-    { name: '밤의 책갈피', pages: 520, isSelf: false },
-    { name: rankState.readerName || '여백의 독자', pages: rankState.totalPages, isSelf: true },
-    { name: '고요한 새벽', pages: 215, isSelf: false },
-    { name: '잉크 한 방울', pages: 110, isSelf: false },
-  ].sort((a, b) => b.pages - a.pages);
-  const selfRankPosition = Math.max(1, sampleLeaderboard.findIndex((entry) => entry.isSelf) + 1);
+  const rawLeaderboard = [
+    { name: '서재지기', pages: 780, attendance: 14, tarot: 18, message: 42, isSelf: false },
+    { name: '밤의 책갈피', pages: 520, attendance: 9, tarot: 12, message: 29, isSelf: false },
+    {
+      name: rankState.readerName || '여백의 독자',
+      pages: rankState.totalPages,
+      attendance: rankState.attendanceCount,
+      tarot: rankState.tarotCount,
+      message: rankState.messageCount,
+      isSelf: true,
+    },
+    { name: '고요한 새벽', pages: 215, attendance: 6, tarot: 8, message: 14, isSelf: false },
+    { name: '잉크 한 방울', pages: 110, attendance: 3, tarot: 4, message: 7, isSelf: false },
+  ];
+
+  const pagesSortedLeaderboard = [...rawLeaderboard].sort((a, b) => b.pages - a.pages);
+  const selfRankPosition = Math.max(1, pagesSortedLeaderboard.findIndex((entry) => entry.isSelf) + 1);
+  const aheadEntry = selfRankPosition > 1 ? pagesSortedLeaderboard[selfRankPosition - 2] : null;
+  const pagesToNextRank = aheadEntry ? Math.max(1, aheadEntry.pages - rankState.totalPages) : 0;
+
+  const sampleLeaderboard = [...rawLeaderboard].sort((a, b) => {
+    if (rankSortBy === 'attendance') return b.attendance - a.attendance || b.pages - a.pages;
+    if (rankSortBy === 'tarot') return b.tarot - a.tarot || b.pages - a.pages;
+    if (rankSortBy === 'message') return b.message - a.message || b.pages - a.pages;
+    return b.pages - a.pages;
+  });
 
   const addSimPages = (
     delta: number,
     source: 'message' | 'attendance' | 'tarot' | 'bookmark'
   ) => {
-    setRankState((prev) => ({
-      ...prev,
-      totalPages: prev.totalPages + delta,
-      messageCount: prev.messageCount + (source === 'message' ? 1 : 0),
-      attendanceCount: prev.attendanceCount + (source === 'attendance' ? 1 : 0),
-      tarotCount: prev.tarotCount + (source === 'tarot' ? 1 : 0),
-      bookmarkCount: prev.bookmarkCount + (source === 'bookmark' ? 1 : 0),
-    }));
+    setRankState((prev) => {
+      const oldLevel = computeRankProgress(prev.totalPages).level;
+      const nextTotal = prev.totalPages + delta;
+      const nextProgress = computeRankProgress(nextTotal);
+      if (nextProgress.level > oldLevel) {
+        setLevelUpNotice({
+          oldLevel,
+          newLevel: nextProgress.level,
+          tierTitle: nextProgress.tierTitle,
+        });
+      }
+      return {
+        ...prev,
+        totalPages: nextTotal,
+        messageCount: prev.messageCount + (source === 'message' ? 1 : 0),
+        attendanceCount: prev.attendanceCount + (source === 'attendance' ? 1 : 0),
+        tarotCount: prev.tarotCount + (source === 'tarot' ? 1 : 0),
+        bookmarkCount: prev.bookmarkCount + (source === 'bookmark' ? 1 : 0),
+      };
+    });
   };
 
   const handleCheckInToday = () => {
@@ -464,15 +549,31 @@ export function SimulatorView({
     addSimPages(10, 'tarot');
   };
 
-  const handleDrawThree = () => {
+  const handleDrawThree = (layoutOverride?: ThreeSpreadLayout) => {
+    const activeLayout = layoutOverride ?? threeLayout;
     setThreeExpanded(false);
     setThreeShowImages(false);
     setThreeFlipped([false, false, false]);
     setThreeAiReading(null);
     setThreeAiError(null);
-    setThreeDrawn(drawThreeCardSpread());
+    setThreeDrawn(drawThreeCardSpread(activeLayout));
     setRevealedCount(3);
     addSimPages(12, 'tarot');
+  };
+
+  const handleChangeThreeLayout = (nextLayout: ThreeSpreadLayout) => {
+    setThreeLayout(nextLayout);
+    if (threeDrawn) {
+      const nextMeta = getThreeSpreadLayoutMeta(nextLayout);
+      setThreeDrawn(
+        threeDrawn.map((item, idx) => ({
+          ...item,
+          positionLabel: nextMeta.positions[idx] ?? item.positionLabel,
+        }))
+      );
+      setThreeAiReading(null);
+      setThreeAiError(null);
+    }
   };
 
   const requestGeminiReading = async (
@@ -490,16 +591,34 @@ export function SimulatorView({
     }
 
     try {
+      const themeMeta = getTarotThemeMeta(isDaily ? dailyTheme : threeTheme);
+      const layoutMeta = !isDaily ? getThreeSpreadLayoutMeta(threeLayout) : null;
+
+      let structuralNotes: string[] = [];
+      if (isDaily && cards[0]) {
+        const singleCom = buildCardCommentary(cards[0].card, cards[0].isReversed, dailyTheme);
+        structuralNotes = [singleCom.symbolMeta, singleCom.themeLens, singleCom.directionGuide];
+      } else if (!isDaily && cards.length >= 3) {
+        const spreadCom = buildThreeSpreadCommentary(cards, threeTheme, threeLayout);
+        structuralNotes = [
+          spreadCom.elementalDynamic,
+          spreadCom.structuralPattern,
+          spreadCom.themeSynthesis,
+        ];
+      }
+
       const payloadCards = cards.map((item) => {
         const copy = item.isReversed ? item.card.reversed : item.card.upright;
         return {
           position: item.positionLabel,
           nameKr: item.card.nameKr,
           nameEn: item.card.nameEn,
+          arcanaLabel: item.card.arcanaLabel,
           isReversed: item.isReversed,
           keywords: copy.keywords,
           quote: copy.quote,
           question: copy.question,
+          note: copy.note,
         };
       });
 
@@ -509,6 +628,9 @@ export function SimulatorView({
         body: JSON.stringify({
           spreadType,
           concern: concern.trim().slice(0, 150),
+          themeLabel: themeMeta.label,
+          spreadLayoutLabel: layoutMeta ? `${layoutMeta.label} (${layoutMeta.positions.join(' · ')})` : '',
+          structuralNotes,
           cards: payloadCards,
         }),
       });
@@ -767,6 +889,32 @@ export function SimulatorView({
                 한국 시간({todayKey}) 기준으로 하루에 한 장의 고정 카드를 열거나, 원할 때 새 카드를 펼쳐 볼 수 있습니다.
               </p>
 
+              <div className="pt-4 border-t border-[#E5DFD5] space-y-2.5">
+                <p className="text-xs font-medium text-[#44403C]">리딩 초점 주제 (타로 정확도)</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {TAROT_THEMES.map((themeItem) => (
+                    <button
+                      key={themeItem.id}
+                      type="button"
+                      onClick={() => {
+                        setDailyTheme(themeItem.id);
+                        setDailyAiReading(null);
+                      }}
+                      className={`px-2 py-1.5 text-[11px] rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        dailyTheme === themeItem.id
+                          ? 'bg-[#14532D] text-[#FBF9F5] border-[#14532D]'
+                          : 'bg-[#FFFFFF] text-[#44403C] border-[#D6CEBE] hover:bg-[#F3EFE8]'
+                      }`}
+                    >
+                      {themeItem.shortLabel}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-[#6B655E] leading-relaxed">
+                  {getTarotThemeMeta(dailyTheme).focusHint}
+                </p>
+              </div>
+
               <div className="pt-4 border-t border-[#E5DFD5] space-y-2">
                 <label
                   htmlFor="yeobaek-daily-concern"
@@ -784,7 +932,7 @@ export function SimulatorView({
                   className="w-full px-3 py-2 text-xs bg-[#FFFFFF] border border-[#D6CEBE] rounded-md text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#14532D]"
                 />
                 <p className="text-[11px] text-[#6B655E] leading-relaxed">
-                  적지 않아도 기본 카드 해설을 그대로 읽을 수 있으며, 원할 때만 아래의 ‘깊은 문학 해설 읽기’로 Gemini 해설을 펼쳐 봅니다.
+                  주제와 원소·수비학 구조가 기본 해설과 Gemini 깊은 해설 모두에 반영됩니다.
                 </p>
               </div>
             </div>
@@ -792,7 +940,9 @@ export function SimulatorView({
             <div className="lg:col-span-8">
               {!dailyDrawn ? (
                 <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-10 text-center space-y-4">
-                  <p className="text-xs text-[#6B655E]">/오늘의카드 · 하루 한 장, 오늘의 문장</p>
+                  <p className="text-xs text-[#6B655E]">
+                    /오늘의카드 · {getTarotThemeMeta(dailyTheme).label}
+                  </p>
                   <p className="font-serif-kr text-xl text-[#1C1917]">
                     잠시 책장을 덮고, 오늘의 마음을 닮은 한 장을 펼쳐 보세요.
                   </p>
@@ -808,6 +958,7 @@ export function SimulatorView({
                 <SingleReadingCard
                   drawn={dailyDrawn}
                   modeLabel={dailyType === 'fixed' ? '오늘의 카드' : '한 장 뽑기'}
+                  theme={dailyTheme}
                   dateKey={todayKey}
                   embedPreview={embedPreview}
                   expanded={dailyExpanded}
@@ -829,19 +980,22 @@ export function SimulatorView({
         )}
 
         {/* Mode 2: /세장뽑기 */}
-        {commandMode === 'three' && (
+        {commandMode === 'three' && (() => {
+          const activeLayoutMeta = getThreeSpreadLayoutMeta(threeLayout);
+          const activeThemeMeta = getTarotThemeMeta(threeTheme);
+          return (
           <div className="space-y-8">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5DFD5] pb-5">
               <div>
-                <p className="text-xs text-[#6B655E]">/세장뽑기 · 지난날과 오늘, 그리고 내일</p>
-                <p className="text-sm text-[#44403C] mt-1">
-                  78장 덱에서 서로 겹치지 않는 세 장을 뽑아 시간의 결을 따라 읽습니다.
+                <p className="text-xs text-[#6B655E]">
+                  /세장뽑기 · {activeLayoutMeta.label} ({activeLayoutMeta.positions.join(' · ')}) · {activeThemeMeta.label}
                 </p>
+                <p className="text-sm text-[#44403C] mt-1">{activeLayoutMeta.description}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleDrawThree}
+                  onClick={() => handleDrawThree()}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#14532D] text-[#FBF9F5] rounded-md hover:bg-[#0F3E21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Shuffle className="w-3.5 h-3.5" />
@@ -879,50 +1033,93 @@ export function SimulatorView({
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-[#FFFFFF] border border-[#E5DFD5] rounded-md px-4 py-3">
-              <label
-                htmlFor="yeobaek-three-concern"
-                className="text-xs font-medium text-[#44403C] shrink-0"
-              >
-                마음속 고민 한 줄 (선택)
-              </label>
-              <input
-                id="yeobaek-three-concern"
-                type="text"
-                maxLength={150}
-                value={threeConcern}
-                onChange={(e) => setThreeConcern(e.target.value)}
-                placeholder="예: 새로운 일을 시작하려는데 지난 경험 때문에 망설여집니다."
-                className="w-full px-3 py-1.5 text-xs bg-[#FBF9F5] border border-[#D6CEBE] rounded-md text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#14532D]"
-              />
+            {/* Spread Layout + Theme Precision Controls */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-[#FFFFFF] border border-[#E5DFD5] rounded-md p-4">
+              <div className="lg:col-span-6 space-y-2">
+                <p className="text-xs font-medium text-[#44403C]">배열 구조 (질문의 성격에 맞춰 선택)</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {THREE_SPREAD_LAYOUTS.map((layoutItem) => (
+                    <button
+                      key={layoutItem.id}
+                      type="button"
+                      onClick={() => handleChangeThreeLayout(layoutItem.id)}
+                      className={`px-3 py-1.5 text-xs rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        threeLayout === layoutItem.id
+                          ? 'bg-[#14532D] text-[#FBF9F5] border-[#14532D]'
+                          : 'bg-[#FBF9F5] text-[#44403C] border-[#D6CEBE] hover:bg-[#F3EFE8]'
+                      }`}
+                    >
+                      {layoutItem.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 space-y-2">
+                <p className="text-xs font-medium text-[#44403C]">리딩 초점 주제</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {TAROT_THEMES.map((themeItem) => (
+                    <button
+                      key={themeItem.id}
+                      type="button"
+                      onClick={() => {
+                        setThreeTheme(themeItem.id);
+                        setThreeAiReading(null);
+                      }}
+                      className={`px-2.5 py-1.5 text-xs rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        threeTheme === themeItem.id
+                          ? 'bg-[#14532D] text-[#FBF9F5] border-[#14532D]'
+                          : 'bg-[#FBF9F5] text-[#44403C] border-[#D6CEBE] hover:bg-[#F3EFE8]'
+                      }`}
+                    >
+                      {themeItem.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="lg:col-span-12 pt-3 border-t border-[#E5DFD5] flex flex-col sm:flex-row sm:items-center gap-3">
+                <label
+                  htmlFor="yeobaek-three-concern"
+                  className="text-xs font-medium text-[#44403C] shrink-0"
+                >
+                  마음속 고민 한 줄 (선택)
+                </label>
+                <input
+                  id="yeobaek-three-concern"
+                  type="text"
+                  maxLength={150}
+                  value={threeConcern}
+                  onChange={(e) => setThreeConcern(e.target.value)}
+                  placeholder="예: 새로운 일을 시작하려는데 지난 경험 때문에 망설여집니다."
+                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F5] border border-[#D6CEBE] rounded-md text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#14532D]"
+                />
+              </div>
             </div>
 
             {!threeDrawn ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {['지난날', '오늘', '내일'].map((pos, idx) => (
+                {activeLayoutMeta.positions.map((pos, idx) => (
                   <button
                     key={pos}
                     type="button"
-                    onClick={handleDrawThree}
+                    onClick={() => handleDrawThree()}
                     className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-8 text-center hover:bg-[#F3EFE8]/60 transition-colors cursor-pointer space-y-2"
                   >
                     <p className="font-serif-latin text-xs tracking-widest text-[#6B655E]">
                       0{idx + 1}
                     </p>
                     <p className="font-serif-kr text-xl text-[#1C1917]">{pos}</p>
-                    <p className="text-xs text-[#6B655E]">눌러서 세 장의 흐름 펼치기</p>
+                    <p className="text-xs text-[#6B655E] leading-relaxed">
+                      {activeLayoutMeta.positionHints[idx]}
+                    </p>
                   </button>
                 ))}
               </div>
             ) : embedPreview ? (
               (() => {
-                const commentary = buildThreeSpreadCommentary(threeDrawn);
+                const commentary = buildThreeSpreadCommentary(threeDrawn, threeTheme, threeLayout);
                 const orderLabels = ['첫 번째 카드', '두 번째 카드', '세 번째 카드'];
-                const posDescs: Record<string, string> = {
-                  지난날: '지금의 마음을 만든 지난날의 카드를 천천히 뒤집어 봅니다.',
-                  오늘: '지금 이 순간 가장 또렷한 오늘의 카드를 펼쳐 봅니다.',
-                  내일: '서서히 열릴 내일의 페이지를 조용히 뒤집어 봅니다.',
-                };
                 return (
                   <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6 max-w-2xl">
                     <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
@@ -938,10 +1135,10 @@ export function SimulatorView({
                           세 장의 카드를 책상 위에 나란히 내려두었습니다
                         </p>
                         <p className="text-xs text-[#949BA4] mt-1">
-                          여백 · 지난날 · 오늘 · 내일 · {todayKey}
+                          여백 · {activeLayoutMeta.label} ({activeLayoutMeta.positions.join(' · ')}) · {activeThemeMeta.label} · {todayKey}
                         </p>
                         <p className="text-xs text-[#DBDEE1] mt-3 bg-[#1E1F22]/70 rounded p-3">
-                          지난날부터 오늘, 그리고 내일까지 — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요.
+                          {activeLayoutMeta.positions.join(' → ')} 순서로 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요.
                         </p>
                       </div>
 
@@ -952,7 +1149,7 @@ export function SimulatorView({
                             const copy = item.isReversed ? item.card.reversed : item.card.upright;
                             const dirText = item.isReversed ? '역방향' : '정방향';
                             const isCardOpen = threeFlipped[idx];
-                            const pos = item.positionLabel ?? '';
+                            const pos = item.positionLabel ?? activeLayoutMeta.positions[idx] ?? '';
                             return (
                               <div key={`v2-col-${pos}-${idx}`}>
                                 <button
@@ -965,7 +1162,7 @@ export function SimulatorView({
                                       {orderLabels[idx]} · {pos} 뒤집기
                                     </p>
                                     <p className="text-[11px] text-[#949BA4] truncate">
-                                      {posDescs[pos] ?? `${pos} 자리에 놓인 카드를 펼쳐 봅니다.`}
+                                      {activeLayoutMeta.positionHints[idx] ?? `${pos} 자리에 놓인 카드를 펼쳐 봅니다.`}
                                     </p>
                                   </div>
                                   {isCardOpen ? (
@@ -1012,10 +1209,10 @@ export function SimulatorView({
                             >
                               <div className="min-w-0">
                                 <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                                  세 장 흐름 해설 펼쳐 보기
+                                  세 장 흐름 · 원소 구조 해설 펼쳐 보기
                                 </p>
                                 <p className="text-[11px] text-[#949BA4] truncate">
-                                  세 장을 모두 뒤집은 뒤, 시간의 연결과 해설을 함께 읽어 보세요.
+                                  원소 조화, 수비학 흐름, {activeThemeMeta.label} 초점 해설을 함께 읽습니다.
                                 </p>
                               </div>
                               {threeExpanded ? (
@@ -1025,9 +1222,20 @@ export function SimulatorView({
                               )}
                             </button>
                             {threeExpanded && (
-                              <div className="px-4 pb-4 pt-2 space-y-2.5 bg-[#2B2D31]/40">
-                                <p className="text-xs font-semibold text-[#F2F3F5]">세 장 흐름 해설</p>
+                              <div className="px-4 pb-4 pt-2.5 space-y-2.5 bg-[#2B2D31]/40">
+                                <p className="text-xs font-semibold text-[#F2F3F5]">
+                                  {activeLayoutMeta.label} · {activeThemeMeta.label} 구조 해설
+                                </p>
                                 <p className="text-xs text-[#DBDEE1] leading-relaxed">{commentary.overview}</p>
+                                <p className="text-xs text-[#B5BAC1] leading-relaxed">
+                                  <span className="font-semibold text-[#F2F3F5]">원소 흐름:</span> {commentary.elementalDynamic}
+                                </p>
+                                <p className="text-xs text-[#B5BAC1] leading-relaxed">
+                                  <span className="font-semibold text-[#F2F3F5]">수비·구조:</span> {commentary.structuralPattern}
+                                </p>
+                                <p className="text-xs text-[#DBDEE1] leading-relaxed bg-[#1E1F22]/70 rounded p-2.5">
+                                  {commentary.themeSynthesis}
+                                </p>
                                 <div className="space-y-1.5 pt-1">
                                   {commentary.items.map((row) => (
                                     <p key={row.position} className="text-xs text-[#B5BAC1] leading-relaxed">
@@ -1116,7 +1324,7 @@ export function SimulatorView({
               })()
             ) : (
               (() => {
-                const commentary = buildThreeSpreadCommentary(threeDrawn);
+                const commentary = buildThreeSpreadCommentary(threeDrawn, threeTheme, threeLayout);
                 return (
                   <div className="space-y-6">
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1204,9 +1412,11 @@ export function SimulatorView({
                         className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-[#F3EFE8]/60 transition-colors cursor-pointer"
                       >
                         <div>
-                          <p className="text-xs text-[#6B655E]">Components V2 해설 접기·펼치기</p>
+                          <p className="text-xs text-[#6B655E]">
+                            원소 조화 · 수비학 · {activeThemeMeta.label} 구조 해설
+                          </p>
                           <p className="font-serif-kr text-base text-[#1C1917] mt-0.5">
-                            {threeExpanded ? '세 장 흐름 해설 접기' : '세 장 흐름 해설 펼치기'}
+                            {threeExpanded ? '세 장 흐름·구조 해설 접기' : '세 장 흐름·구조 해설 펼치기'}
                           </p>
                         </div>
                         {threeExpanded ? (
@@ -1219,6 +1429,19 @@ export function SimulatorView({
                       {threeExpanded && (
                         <div className="px-6 pb-6 pt-4 border-t border-[#E5DFD5] space-y-4 text-sm">
                           <p className="text-[#1C1917] leading-[1.8]">{commentary.overview}</p>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-[#FBF9F5] border border-[#E5DFD5] rounded-md p-4 text-xs">
+                            <div className="space-y-1">
+                              <p className="font-medium text-[#14532D]">원소 조화와 긴장</p>
+                              <p className="text-[#44403C] leading-[1.75]">{commentary.elementalDynamic}</p>
+                            </div>
+                            <div className="space-y-1">
+                              <p className="font-medium text-[#14532D]">수비·구조 흐름</p>
+                              <p className="text-[#44403C] leading-[1.75]">{commentary.structuralPattern}</p>
+                            </div>
+                          </div>
+                          <p className="text-xs text-[#1C1917] leading-[1.8] bg-[#F3EFE8]/60 rounded px-4 py-3">
+                            {commentary.themeSynthesis}
+                          </p>
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-2">
                             {commentary.items.map((row) => (
                               <div key={row.position} className="space-y-1.5">
@@ -1244,7 +1467,9 @@ export function SimulatorView({
                           <div className="flex items-center gap-2.5">
                             <Feather className="w-4 h-4 text-[#14532D] shrink-0" />
                             <div>
-                              <p className="text-xs text-[#14532D]">Gemini 문학 해설 · 선택적 깊이 읽기</p>
+                              <p className="text-xs text-[#14532D]">
+                                Gemini 문학 해설 · {activeLayoutMeta.label} · {activeThemeMeta.label}
+                              </p>
                               <p className="font-serif-kr text-base text-[#1C1917] mt-0.5">
                                 여백의 깊은 흐름 해설
                               </p>
@@ -1268,7 +1493,7 @@ export function SimulatorView({
                               <div className="flex items-center gap-2.5 text-sm text-[#44403C] py-2">
                                 <Loader2 className="w-4 h-4 animate-spin text-[#14532D]" />
                                 <span className="font-serif-kr">
-                                  여백의 사서가 세 장의 문장을 천천히 엮고 있습니다...
+                                  여백의 사서가 원소와 수비학 흐름을 천천히 엮고 있습니다...
                                 </span>
                               </div>
                             ) : threeAiError ? (
@@ -1287,7 +1512,8 @@ export function SimulatorView({
               })()
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Mode 3: /출석 (서재 출석부) */}
         {commandMode === 'attendance' && (
@@ -1640,14 +1866,14 @@ export function SimulatorView({
             <div className="lg:col-span-4 space-y-5">
               <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
                 <div>
-                  <p className="text-xs text-[#6B655E]">/랭크 · /순위 · 고서 장서표 랭크 카드</p>
+                  <p className="text-xs text-[#6B655E]">/랭크 · /순위 · 24절기 고서 장서표 랭크 카드</p>
                   <h3 className="font-serif-kr text-xl text-[#1C1917] mt-1">
                     조용히 쌓이는 서재의 쪽수
                   </h3>
                   <p className="text-xs text-[#44403C] leading-[1.75] mt-2">
-                    서버 대화, 출석, 타로 뽑기, 책갈피 저장으로 쪽수가 누적됩니다. 실제 봇에서는
-                    프로필 아바타와 잉크 진행 바가 그려진 900×320 고서 장서표 PNG 랭크 카드를
-                    생성합니다.
+                    서버 대화, 출석, 타로, 책갈피 활동이 쪽수로 쌓입니다. 실제 봇에서는 현재 24절기
+                    잉크 색과 다음 칭호 이정표가 담긴 900×360 고서 장서표 PNG 랭크 카드를 생성하고,
+                    새 권에 오르면 조용한 축하 안내를 건넵니다.
                   </p>
                 </div>
 
@@ -1677,7 +1903,7 @@ export function SimulatorView({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#14532D] text-[#FBF9F5] rounded-md hover:bg-[#0F3E21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    대화 +12쪽 체험
+                    대화 +12쪽
                   </button>
                   <button
                     type="button"
@@ -1689,7 +1915,14 @@ export function SimulatorView({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => addSimPages(90, 'tarot')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    승급 체험 +90쪽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setRankState({
                         readerName: '여백의 독자',
                         totalPages: 0,
@@ -1697,8 +1930,9 @@ export function SimulatorView({
                         attendanceCount: 0,
                         tarotCount: 0,
                         bookmarkCount: 0,
-                      })
-                    }
+                      });
+                      setLevelUpNotice(null);
+                    }}
                     className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-[#D6CEBE] text-[#44403C] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -1707,14 +1941,37 @@ export function SimulatorView({
                 </div>
 
                 <div className="pt-3 border-t border-[#E5DFD5] space-y-1 text-[11px] text-[#6B655E]">
-                  <p>· 서버 대화: 1분마다 8~14쪽 (조용히 자동 적립)</p>
+                  <p>· 서버 대화: 1분마다 8~14쪽 (조용히 자동 적립 · 승급 시 25초 뒤 자동 소멸 안내)</p>
                   <p>· /출석: +30쪽 (연속 3일 이상 최대 +30쪽 보너스)</p>
                   <p>· /오늘의카드 · /세장뽑기: +10~12쪽 / 책갈피: +15쪽</p>
+                  <p>· /랭크 · /순위 모두 비공개 옵션과 실시간 새로고침 지원</p>
                 </div>
               </div>
             </div>
 
             <div className="lg:col-span-8 space-y-6">
+              {levelUpNotice && (
+                <div className="border border-[#14532D]/35 bg-[#F4F8F5] rounded-md px-5 py-3.5 flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-medium text-[#14532D]">
+                      새 권이 조용히 열렸습니다 · 제{levelUpNotice.oldLevel}권 → 제{levelUpNotice.newLevel}권
+                    </p>
+                    <p className="font-serif-kr text-sm text-[#1C1917]">
+                      {rankState.readerName || '여백의 독자'}님의 서재가 이제 제{levelUpNotice.newLevel}권 「
+                      {levelUpNotice.tierTitle}」에 닿았습니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLevelUpNotice(null)}
+                    aria-label="승급 안내 닫기"
+                    className="p-1 text-[#6B655E] hover:text-[#1C1917] cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               {embedPreview ? (
                 <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6">
                   <div className="flex items-center gap-2 text-xs text-[#949BA4] mb-3">
@@ -1729,9 +1986,13 @@ export function SimulatorView({
                       <p className="text-base font-semibold text-[#F2F3F5]">
                         {rankState.readerName || '여백의 독자'}님의 서재 랭크 카드
                       </p>
-                      <p className="text-xs text-[#949BA4]">
-                        서버 #{selfRankPosition}위 / {sampleLeaderboard.length}명 · 제{rankProgress.level}권 (
-                        {rankProgress.tierTitle}) · {rankProgress.currentPages.toLocaleString()} /{' '}
+                      <p className="text-xs text-[#949BA4] tabular-nums">
+                        서버 #{selfRankPosition}위 / {rawLeaderboard.length}명
+                        {selfRankPosition === 1
+                          ? ' (서재 1위)'
+                          : ` (#${selfRankPosition - 1}위까지 ${pagesToNextRank.toLocaleString()}쪽)`}{' '}
+                        · 제{rankProgress.level}권 ({rankProgress.tierTitle}) ·{' '}
+                        {rankProgress.currentPages.toLocaleString()} /{' '}
                         {rankProgress.neededPages.toLocaleString()}쪽 ({rankProgress.progressPct}%)
                       </p>
                     </div>
@@ -1740,8 +2001,12 @@ export function SimulatorView({
                     <ExLibrisRankCard
                       readerName={rankState.readerName || '여백의 독자'}
                       rankPosition={selfRankPosition}
+                      totalMembers={rawLeaderboard.length}
+                      pagesToNextRank={pagesToNextRank}
                       level={rankProgress.level}
                       tierTitle={rankProgress.tierTitle}
+                      nextTier={nextTierInfo}
+                      solarTerm={attendanceStats.solarTerm}
                       totalPages={rankState.totalPages}
                       currentPages={rankProgress.currentPages}
                       neededPages={rankProgress.neededPages}
@@ -1749,6 +2014,7 @@ export function SimulatorView({
                       attendanceCount={rankState.attendanceCount}
                       tarotCount={rankState.tarotCount}
                       messageCount={rankState.messageCount}
+                      bookmarkCount={rankState.bookmarkCount}
                     />
 
                     {/* Components V2 Collapsible (type: 24) */}
@@ -1765,7 +2031,7 @@ export function SimulatorView({
                                 상세 독서 기록 · 쪽수 적립 기준 펼쳐 보기
                               </p>
                               <p className="text-[11px] text-[#949BA4] truncate">
-                                대화, 출석, 타로, 책갈피 활동 내역과 쪽수 적립 안내를 확인합니다.
+                                앞 순위까지 남은 쪽수, 다음 칭호 이정표, 활동별 기록을 확인합니다.
                               </p>
                             </div>
                             {rankDetailOpen ? (
@@ -1775,7 +2041,7 @@ export function SimulatorView({
                             )}
                           </button>
                           {rankDetailOpen && (
-                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1] tabular-nums">
                               <p>
                                 · 현재 권수:{' '}
                                 <strong className="text-[#F2F3F5]">
@@ -1791,10 +2057,69 @@ export function SimulatorView({
                                 {(rankProgress.neededPages - rankProgress.currentPages).toLocaleString()}쪽 남음)
                               </p>
                               <p>
+                                · 다음 칭호:{' '}
+                                {nextTierInfo ? (
+                                  <strong className="text-[#F2F3F5]">
+                                    제{nextTierInfo.targetLevel}권 「{nextTierInfo.title}」까지{' '}
+                                    {nextTierInfo.levelsLeft}권 · {nextTierInfo.pagesLeft.toLocaleString()}쪽 남음
+                                  </strong>
+                                ) : (
+                                  <strong className="text-[#F2F3F5]">최고 칭호 「여백의 고전」 도달</strong>
+                                )}
+                              </p>
+                              <p>
                                 · 활동 내역: 대화 {rankState.messageCount}회 · 출석{' '}
                                 {rankState.attendanceCount}일 · 타로 {rankState.tarotCount}회 · 책갈피{' '}
                                 {rankState.bookmarkCount}건
                               </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setRankRoadmapOpen((prev) => !prev)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#2B2D31]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#F2F3F5] truncate">
+                                여백 서재 칭호 단계표 (7단계) 펼쳐 보기
+                              </p>
+                              <p className="text-[11px] text-[#949BA4] truncate">
+                                제1권부터 제40권 「여백의 고전」까지의 여정을 확인합니다.
+                              </p>
+                            </div>
+                            {rankRoadmapOpen ? (
+                              <ChevronUp className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[#B5BAC1] shrink-0" />
+                            )}
+                          </button>
+                          {rankRoadmapOpen && (
+                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1] tabular-nums">
+                              {RANK_TIERS.map((tier, idx) => {
+                                const nextMin = RANK_TIERS[idx + 1]?.minLevel ?? Infinity;
+                                const isCurrent =
+                                  rankProgress.level >= tier.minLevel && rankProgress.level < nextMin;
+                                const isReached = rankProgress.level >= tier.minLevel;
+                                return (
+                                  <p
+                                    key={tier.minLevel}
+                                    className={
+                                      isCurrent
+                                        ? 'text-[#86EFAC] font-semibold'
+                                        : isReached
+                                          ? 'text-[#DBDEE1]'
+                                          : 'text-[#949BA4]'
+                                    }
+                                  >
+                                    {isCurrent ? '▸' : isReached ? '✓' : '·'} 제{tier.minLevel}권 ·{' '}
+                                    {tier.title}
+                                    {isCurrent ? ' (현재 자리)' : ''}
+                                  </p>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -1807,10 +2132,10 @@ export function SimulatorView({
                           >
                             <div className="min-w-0">
                               <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                                이 서재 순위표 (상위 10명) 펼쳐 보기
+                                이 서재 순위표 ({RANK_SORT_OPTIONS.find((o) => o.id === rankSortBy)?.label}) 펼쳐 보기
                               </p>
                               <p className="text-[11px] text-[#949BA4] truncate">
-                                같은 서재에서 함께 페이지를 채워 가는 독자들의 순위를 봅니다.
+                                쪽수·출석·타로·대화 기준으로 독자 순위를 전환해 봅니다.
                               </p>
                             </div>
                             {rankBoardOpen ? (
@@ -1820,26 +2145,53 @@ export function SimulatorView({
                             )}
                           </button>
                           {rankBoardOpen && (
-                            <div className="px-4 pb-4 pt-2.5 space-y-1.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
-                              {sampleLeaderboard.map((entry, idx) => {
-                                const info = computeRankProgress(entry.pages);
-                                return (
-                                  <p key={`${entry.name}-${idx}`}>
-                                    <strong className="text-[#F2F3F5]">{idx + 1}위.</strong>{' '}
-                                    {entry.name}
-                                    {entry.isSelf ? ' (나)' : ''} — 제{info.level}권 · {info.tierTitle}{' '}
-                                    · <code className="bg-[#1E1F22] px-1 rounded">{entry.pages.toLocaleString()}쪽</code>
-                                  </p>
-                                );
-                              })}
+                            <div className="px-4 pb-4 pt-2.5 space-y-2.5 bg-[#2B2D31]/40 text-xs text-[#DBDEE1]">
+                              <div className="flex flex-wrap gap-1.5">
+                                {RANK_SORT_OPTIONS.map((opt) => (
+                                  <button
+                                    key={`v2-sort-${opt.id}`}
+                                    type="button"
+                                    onClick={() => setRankSortBy(opt.id)}
+                                    className={`px-2.5 py-1 text-[11px] rounded transition-colors cursor-pointer ${
+                                      rankSortBy === opt.id
+                                        ? 'bg-[#3B4A41] text-[#F2F3F5] font-medium'
+                                        : 'bg-[#1E1F22] text-[#949BA4] hover:text-[#F2F3F5]'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="space-y-1.5 tabular-nums">
+                                {sampleLeaderboard.map((entry, idx) => {
+                                  const info = computeRankProgress(entry.pages);
+                                  const metricLabel =
+                                    rankSortBy === 'attendance'
+                                      ? `출석 ${entry.attendance}일`
+                                      : rankSortBy === 'tarot'
+                                        ? `타로 ${entry.tarot}회`
+                                        : rankSortBy === 'message'
+                                          ? `대화 ${entry.message}회`
+                                          : `${entry.pages.toLocaleString()}쪽`;
+                                  return (
+                                    <p key={`${entry.name}-${idx}`}>
+                                      <strong className="text-[#F2F3F5]">{idx + 1}위.</strong>{' '}
+                                      {entry.name}
+                                      {entry.isSelf ? ' (나)' : ''} — 제{info.level}권 · {info.tierTitle}{' '}
+                                      · <code className="bg-[#1E1F22] px-1 rounded">{metricLabel}</code>
+                                    </p>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-[#949BA4]">
-                      여백 서재 랭크 · 누적 {rankState.totalPages.toLocaleString()}쪽 · {todayKey}
+                    <p className="text-[11px] text-[#949BA4] tabular-nums">
+                      여백 서재 랭크 · {attendanceStats.solarTerm.name}({attendanceStats.solarTerm.hanja}) · 누적{' '}
+                      {rankState.totalPages.toLocaleString()}쪽 · {todayKey}
                     </p>
                   </div>
                 </div>
@@ -1848,8 +2200,12 @@ export function SimulatorView({
                   <ExLibrisRankCard
                     readerName={rankState.readerName || '여백의 독자'}
                     rankPosition={selfRankPosition}
+                    totalMembers={rawLeaderboard.length}
+                    pagesToNextRank={pagesToNextRank}
                     level={rankProgress.level}
                     tierTitle={rankProgress.tierTitle}
+                    nextTier={nextTierInfo}
+                    solarTerm={attendanceStats.solarTerm}
                     totalPages={rankState.totalPages}
                     currentPages={rankProgress.currentPages}
                     neededPages={rankProgress.neededPages}
@@ -1857,16 +2213,49 @@ export function SimulatorView({
                     attendanceCount={rankState.attendanceCount}
                     tarotCount={rankState.tarotCount}
                     messageCount={rankState.messageCount}
+                    bookmarkCount={rankState.bookmarkCount}
                   />
 
+                  {/* Sortable Leaderboard */}
                   <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
-                    <div className="flex items-center justify-between border-b border-[#E5DFD5] pb-3">
-                      <p className="font-serif-kr text-lg text-[#1C1917]">이 서재의 독자 순위표 (/순위)</p>
-                      <span className="text-xs text-[#6B655E]">나의 자리 #{selfRankPosition}위</span>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DFD5] pb-3">
+                      <div>
+                        <p className="font-serif-kr text-lg text-[#1C1917]">이 서재의 독자 순위표 (/순위)</p>
+                        <p className="text-xs text-[#6B655E] tabular-nums mt-0.5">
+                          나의 쪽수 자리 #{selfRankPosition}위 / {rawLeaderboard.length}명
+                          {selfRankPosition === 1
+                            ? ' · 현재 서재 1위'
+                            : ` · #${selfRankPosition - 1}위까지 ${pagesToNextRank.toLocaleString()}쪽 남음`}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center p-1 bg-[#F3EFE8] rounded-md border border-[#E5DFD5]">
+                        {RANK_SORT_OPTIONS.map((opt) => (
+                          <button
+                            key={`ed-sort-${opt.id}`}
+                            type="button"
+                            onClick={() => setRankSortBy(opt.id)}
+                            className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              rankSortBy === opt.id
+                                ? 'bg-[#FFFFFF] text-[#1C1917] shadow-xs'
+                                : 'text-[#6B655E] hover:text-[#1C1917]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <ul className="divide-y divide-[#F3EFE8] text-sm">
+                    <ul className="divide-y divide-[#F3EFE8] text-sm tabular-nums">
                       {sampleLeaderboard.map((entry, idx) => {
                         const info = computeRankProgress(entry.pages);
+                        const metricText =
+                          rankSortBy === 'attendance'
+                            ? `출석 ${entry.attendance}일`
+                            : rankSortBy === 'tarot'
+                              ? `타로 ${entry.tarot}회`
+                              : rankSortBy === 'message'
+                                ? `대화 ${entry.message}회`
+                                : `${entry.pages.toLocaleString()}쪽`;
                         return (
                           <li
                             key={`ed-lb-${entry.name}-${idx}`}
@@ -1889,12 +2278,51 @@ export function SimulatorView({
                               </span>
                             </div>
                             <span className="font-mono-code text-xs text-[#44403C]">
-                              {entry.pages.toLocaleString()}쪽
+                              {metricText}
                             </span>
                           </li>
                         );
                       })}
                     </ul>
+                  </div>
+
+                  {/* 7-Tier Reading Room Roadmap */}
+                  <div className="border border-[#E5DFD5] rounded-md bg-[#FFFFFF] p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DFD5] pb-3">
+                      <p className="font-serif-kr text-lg text-[#1C1917]">여백 서재 칭호 단계표</p>
+                      <span className="text-xs text-[#6B655E] tabular-nums">
+                        {nextTierInfo
+                          ? `다음 칭호 「${nextTierInfo.title}」까지 ${nextTierInfo.pagesLeft.toLocaleString()}쪽`
+                          : '최고 칭호 도달'}
+                      </span>
+                    </div>
+                    <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs tabular-nums">
+                      {RANK_TIERS.map((tier, idx) => {
+                        const nextMin = RANK_TIERS[idx + 1]?.minLevel ?? Infinity;
+                        const isCurrent =
+                          rankProgress.level >= tier.minLevel && rankProgress.level < nextMin;
+                        const isReached = rankProgress.level >= tier.minLevel;
+                        return (
+                          <li
+                            key={`road-${tier.minLevel}`}
+                            className={`flex items-center justify-between py-1.5 border-b border-[#F3EFE8] ${
+                              isCurrent
+                                ? 'text-[#14532D] font-semibold'
+                                : isReached
+                                  ? 'text-[#1C1917]'
+                                  : 'text-[#6B655E]'
+                            }`}
+                          >
+                            <span>
+                              {isCurrent ? '▸ ' : isReached ? '✓ ' : ''}제{tier.minLevel}권 · {tier.title}
+                            </span>
+                            <span className="font-mono-code text-[11px] text-[#6B655E]">
+                              {isCurrent ? '현재' : `${totalPagesToReachLevel(tier.minLevel).toLocaleString()}쪽~`}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
                   </div>
                 </div>
               )}
@@ -2253,6 +2681,7 @@ export function SimulatorView({
 interface SingleReadingCardProps {
   drawn: DrawnCard;
   modeLabel: string;
+  theme: TarotTheme;
   dateKey: string;
   embedPreview: boolean;
   expanded: boolean;
@@ -2272,6 +2701,7 @@ interface SingleReadingCardProps {
 function SingleReadingCard({
   drawn,
   modeLabel,
+  theme,
   dateKey,
   embedPreview,
   expanded,
@@ -2290,7 +2720,8 @@ function SingleReadingCard({
   const { card, isReversed } = drawn;
   const copy = isReversed ? card.reversed : card.upright;
   const directionLabel = isReversed ? '역방향' : '정방향';
-  const commentary = buildCardCommentary(card, isReversed);
+  const themeMeta = getTarotThemeMeta(theme);
+  const commentary = buildCardCommentary(card, isReversed, theme);
 
   if (embedPreview) {
     return (
@@ -2308,7 +2739,7 @@ function SingleReadingCard({
               오늘의 카드 한 장을 책상 위에 내려두었습니다
             </p>
             <p className="text-xs text-[#949BA4]">
-              여백 · {modeLabel} · {dateKey}
+              여백 · {modeLabel} · {themeMeta.label} · {dateKey}
             </p>
           </div>
           <p className="text-xs text-[#DBDEE1] leading-relaxed bg-[#1E1F22]/70 rounded p-3">
@@ -2369,10 +2800,10 @@ function SingleReadingCard({
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                      카드 해설 펼쳐 보기
+                      카드 원소·수비학 해설 펼쳐 보기
                     </p>
                     <p className="text-[11px] text-[#949BA4] truncate">
-                      카드를 뒤집은 뒤, 문장과 키워드가 전하는 조용한 해설을 읽어 보세요.
+                      {themeMeta.label} 초점과 전통 상징 구조를 함께 읽어 보세요.
                     </p>
                   </div>
                   {expanded ? (
@@ -2382,10 +2813,14 @@ function SingleReadingCard({
                   )}
                 </button>
                 {expanded && (
-                  <div className="px-4 pb-4 pt-2 space-y-2 bg-[#2B2D31]/40">
+                  <div className="px-4 pb-4 pt-2.5 space-y-2 bg-[#2B2D31]/40">
                     <p className="text-xs font-semibold text-[#F2F3F5]">{commentary.headline}</p>
+                    <p className="text-[11px] text-[#949BA4]">{commentary.symbolMeta}</p>
                     <p className="text-xs text-[#DBDEE1] leading-relaxed">{commentary.body}</p>
                     <p className="text-xs text-[#B5BAC1] leading-relaxed">{commentary.directionGuide}</p>
+                    <p className="text-xs text-[#DBDEE1] leading-relaxed bg-[#1E1F22]/70 rounded p-2.5">
+                      {commentary.themeLens}
+                    </p>
                     <p className="text-[11px] text-[#949BA4]">{commentary.closingTip}</p>
                   </div>
                 )}
@@ -2400,12 +2835,12 @@ function SingleReadingCard({
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#F2F3F5] truncate">
-                        여백의 깊은 문학 해설 (AI)
+                        여백의 깊은 문학 해설 (AI · {themeMeta.label})
                       </p>
                       <p className="text-[11px] text-[#949BA4] truncate">
                         {concern.trim()
-                          ? '적어 두신 고민과 카드의 결을 엮어 적은 문장입니다.'
-                          : '카드의 상징과 문장을 조금 더 천천히 풀어 적은 해설입니다.'}
+                          ? '적어 두신 고민과 카드의 상징 구조를 엮어 적은 문장입니다.'
+                          : '카드의 원소·수비학과 문장을 천천히 풀어 적은 해설입니다.'}
                       </p>
                     </div>
                     {aiOpen ? (
@@ -2471,6 +2906,8 @@ function SingleReadingCard({
           </span>
           <span className="mx-2">·</span>
           <span>{modeLabel}</span>
+          <span className="mx-2">·</span>
+          <span>{themeMeta.label}</span>
         </div>
         <span className="font-mono-code">{card.code}</span>
       </div>
@@ -2500,9 +2937,15 @@ function SingleReadingCard({
 
       {expanded && (
         <div className="pt-5 border-t border-[#E5DFD5] space-y-3 text-sm bg-[#FBF9F5] rounded-md p-5">
-          <p className="text-xs font-medium text-[#14532D]">{commentary.headline}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#14532D]">{commentary.headline}</p>
+            <p className="text-[11px] text-[#6B655E]">{commentary.symbolMeta}</p>
+          </div>
           <p className="text-[#1C1917] leading-[1.8]">{commentary.body}</p>
           <p className="text-[#44403C] leading-[1.8]">{commentary.directionGuide}</p>
+          <p className="text-xs text-[#1C1917] leading-[1.8] bg-[#F3EFE8]/70 rounded px-3.5 py-2.5">
+            {commentary.themeLens}
+          </p>
           <p className="text-xs text-[#6B655E] pt-1">{commentary.closingTip}</p>
         </div>
       )}
@@ -2517,7 +2960,9 @@ function SingleReadingCard({
             <div className="flex items-center gap-2">
               <Feather className="w-3.5 h-3.5 text-[#14532D] shrink-0" />
               <div>
-                <p className="text-[11px] text-[#14532D]">Gemini 문학 해설 · 선택적 깊이 읽기</p>
+                <p className="text-[11px] text-[#14532D]">
+                  Gemini 문학 해설 · {themeMeta.label} 초점
+                </p>
                 <p className="font-serif-kr text-sm text-[#1C1917]">여백의 깊은 문학 해설</p>
               </div>
             </div>
@@ -2537,7 +2982,7 @@ function SingleReadingCard({
                 <div className="flex items-center gap-2 text-sm text-[#44403C] py-1">
                   <Loader2 className="w-4 h-4 animate-spin text-[#14532D]" />
                   <span className="font-serif-kr">
-                    여백의 사서가 오늘의 문장을 천천히 고르고 있습니다...
+                    여백의 사서가 원소와 상징의 결을 천천히 고르고 있습니다...
                   </span>
                 </div>
               ) : aiError ? (
@@ -2605,8 +3050,17 @@ function SingleReadingCard({
 interface ExLibrisRankCardProps {
   readerName: string;
   rankPosition: number;
+  totalMembers: number;
+  pagesToNextRank: number;
   level: number;
   tierTitle: string;
+  nextTier: {
+    targetLevel: number;
+    title: string;
+    levelsLeft: number;
+    pagesLeft: number;
+  } | null;
+  solarTerm: ReturnType<typeof getSolarTermInfo>;
   totalPages: number;
   currentPages: number;
   neededPages: number;
@@ -2614,13 +3068,18 @@ interface ExLibrisRankCardProps {
   attendanceCount: number;
   tarotCount: number;
   messageCount: number;
+  bookmarkCount: number;
 }
 
 function ExLibrisRankCard({
   readerName,
   rankPosition,
+  totalMembers,
+  pagesToNextRank,
   level,
   tierTitle,
+  nextTier,
+  solarTerm,
   totalPages,
   currentPages,
   neededPages,
@@ -2628,63 +3087,89 @@ function ExLibrisRankCard({
   attendanceCount,
   tarotCount,
   messageCount,
+  bookmarkCount,
 }: ExLibrisRankCardProps) {
   const initial = readerName.trim().slice(0, 1) || '여';
   const remaining = Math.max(0, neededPages - currentPages);
+  const seasonBarBg = {
+    spring: 'bg-[#943E4A]',
+    summer: 'bg-[#14533E]',
+    autumn: 'bg-[#8E4424]',
+    winter: 'bg-[#263E5C]',
+  }[solarTerm.season];
 
   return (
-    <div className="rounded-md border-2 border-[#14532D] bg-[#FBF7EE] p-2 text-[#1C1917] shadow-xs">
+    <div className={`rounded-md border-2 ${solarTerm.borderClass} bg-[#FBF7EE] p-2 text-[#1C1917] shadow-xs`}>
       <div className="border border-[#A68A64]/70 rounded-xs grid grid-cols-1 sm:grid-cols-12 overflow-hidden">
         {/* Left Seal Column */}
-        <div className="sm:col-span-4 bg-[#F4EFE5] sm:border-r border-b sm:border-b-0 border-[#D6CEBE] p-5 flex flex-col items-center justify-center gap-3">
+        <div className="sm:col-span-4 bg-[#F4EFE5] sm:border-r border-b sm:border-b-0 border-[#D6CEBE] p-5 flex flex-col items-center justify-center gap-2.5">
           <div className="p-1 rounded-full border border-[#A68A64]/70">
-            <div className="w-20 h-20 rounded-full border-2 border-[#14532D] bg-[#EBF3ED] flex items-center justify-center font-serif-kr text-3xl text-[#14532D]">
+            <div
+              className={`w-20 h-20 rounded-full flex items-center justify-center font-serif-kr text-3xl ${solarTerm.stampClass}`}
+            >
               {initial}
             </div>
           </div>
-          <p className="font-serif-kr text-sm text-[#14532D]">제{level}권</p>
+          <p className={`font-serif-kr text-sm ${solarTerm.textClass}`}>제{level}권</p>
+          <p className="text-[11px] text-[#6B655E]">
+            {solarTerm.name}({solarTerm.hanja}) 서재
+          </p>
         </div>
 
         {/* Right Editorial Metrics Column */}
-        <div className="sm:col-span-8 p-5 sm:p-6 flex flex-col justify-between gap-4">
+        <div className="sm:col-span-8 p-5 sm:p-6 flex flex-col justify-between gap-4 tabular-nums">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <p className="font-serif-latin text-[10px] tracking-[0.18em] text-[#A68A64]">
                 YEOBAEK READING ROOM · EX-LIBRIS RANK
               </p>
-              <span className="font-serif-latin text-base font-semibold text-[#14532D] shrink-0">
-                RANK #{rankPosition}
-              </span>
+              <div className="text-right shrink-0">
+                <p className={`font-serif-latin text-base font-semibold leading-none ${solarTerm.textClass}`}>
+                  RANK #{rankPosition}
+                </p>
+                <p className="text-[10px] text-[#6B655E] mt-1">
+                  {rankPosition === 1
+                    ? `${totalMembers}명 중 1위`
+                    : `${totalMembers}명 중 · #${rankPosition - 1}위까지 ${pagesToNextRank.toLocaleString()}쪽`}
+                </p>
+              </div>
             </div>
 
             <p className="font-serif-kr text-2xl text-[#1C1917] leading-tight truncate">
               {readerName}
             </p>
-            <p className="text-xs font-medium text-[#14532D]">
+            <p className={`text-xs font-medium ${solarTerm.textClass}`}>
               제{level}권 · {tierTitle}
             </p>
             <p className="text-[11px] text-[#6B655E] pt-1">
               누적 {totalPages.toLocaleString()}쪽 · 출석 {attendanceCount}일 · 타로 {tarotCount}회 · 대화{' '}
-              {messageCount}회
+              {messageCount}회 · 책갈피 {bookmarkCount}건
             </p>
           </div>
 
-          {/* Ink Fill Progress Bar */}
-          <div className="space-y-1.5 pt-2">
-            <div className="h-3.5 w-full rounded-full bg-[#EBE5DA] border border-[#D6CEBE] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#14532D] transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(0, progressPct))}%` }}
-              />
+          {/* Ink Fill Progress Bar + Milestone Footer */}
+          <div className="space-y-2 pt-1">
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-full rounded-full bg-[#EBE5DA] border border-[#D6CEBE] overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${seasonBarBg} transition-all duration-300`}
+                  style={{ width: `${Math.min(100, Math.max(0, progressPct))}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-mono-code text-[#1C1917]">
+                  {currentPages.toLocaleString()} / {neededPages.toLocaleString()} 쪽
+                </span>
+                <span className="text-[#6B655E]">
+                  다음 권까지 {remaining.toLocaleString()}쪽 ({progressPct}%)
+                </span>
+              </div>
             </div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-mono-code text-[#1C1917]">
-                {currentPages.toLocaleString()} / {neededPages.toLocaleString()} 쪽
-              </span>
-              <span className="text-[#6B655E]">
-                다음 권까지 {remaining.toLocaleString()}쪽 ({progressPct}%)
-              </span>
-            </div>
+            <p className="text-[11px] text-[#6B655E] pt-2 border-t border-[#E5DFD5]">
+              {nextTier
+                ? `다음 칭호 · 제${nextTier.targetLevel}권 「${nextTier.title}」까지 ${nextTier.levelsLeft}권 · ${nextTier.pagesLeft.toLocaleString()}쪽 남음`
+                : '최고 칭호 「여백의 고전」 도달 · 서재의 모든 계절을 품은 독자'}
+            </p>
           </div>
         </div>
       </div>

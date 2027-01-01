@@ -93,24 +93,97 @@ def format_uptime(started_at: datetime.datetime) -> str:
     return " ".join(parts)
 
 
+TAROT_THEMES: dict[str, dict[str, str]] = {
+    "general": {"label": "전반적 흐름", "hint": "하루와 마음의 전체적인 균형과 결"},
+    "love": {"label": "연애 · 관계", "hint": "감정의 거리, 표현의 온도, 서로를 이해하는 방식"},
+    "career": {"label": "일 · 진로", "hint": "일의 방향, 집중할 과제, 성과와 보폭"},
+    "choice": {"label": "선택 · 갈림길", "hint": "결정의 기준, 망설임의 근원, 한 걸음의 타이밍"},
+    "mind": {"label": "마음 · 휴식", "hint": "지친 감정의 회복, 내면의 신호, 내려놓을 짐"},
+    "finance": {"label": "금전 · 일상", "hint": "현실적 자원, 생활 리듬, 차곡차곡 쌓이는 기반"},
+}
+
+THREE_SPREAD_LAYOUTS: dict[str, dict[str, Any]] = {
+    "timeline": {
+        "label": "시간의 흐름",
+        "positions": ["지난날", "오늘", "내일"],
+        "hints": [
+            "지금의 마음을 만든 지나온 배경으로 작용했습니다.",
+            "현재 가장 또렷하게 마주한 마음의 온도이자 중심 장면입니다.",
+            "지금의 태도가 이어질 때 서서히 열릴 다음 페이지의 결입니다.",
+        ],
+        "descs": [
+            "지금의 마음을 만든 지난날의 카드를 천천히 뒤집어 봅니다.",
+            "지금 이 순간 가장 또렷한 오늘의 카드를 펼쳐 봅니다.",
+            "서서히 열릴 내일의 페이지를 조용히 뒤집어 봅니다.",
+        ],
+    },
+    "insight": {
+        "label": "상황과 해법",
+        "positions": ["현재 상황", "숨은 걸림돌", "지금의 조언"],
+        "hints": [
+            "지금 눈앞에 놓인 문제의 본질과 핵심 풍경입니다.",
+            "스스로 놓치고 있거나 마음을 붙잡고 있는 보이지 않는 변수입니다.",
+            "지금 이 국면을 가장 차분하고 현명하게 건너기 위한 실천의 결입니다.",
+        ],
+        "descs": [
+            "지금 마주한 현재 상황의 핵심 카드를 뒤집어 봅니다.",
+            "눈에 잘 띄지 않던 숨은 걸림돌 카드를 펼쳐 봅니다.",
+            "지금 가장 도움이 될 조언의 카드를 조용히 뒤집어 봅니다.",
+        ],
+    },
+    "relation": {
+        "label": "관계의 거울",
+        "positions": ["나의 마음", "상대의 결", "관계의 흐름"],
+        "hints": [
+            "이 관계 안에서 내가 품고 있는 기대와 감정의 자리입니다.",
+            "상대방이 지금 머물고 있는 태도와 말하지 못한 속마음의 결입니다.",
+            "두 사람의 결이 만날 때 자연스럽게 그려질 관계의 방향입니다.",
+        ],
+        "descs": [
+            "관계 속에 담긴 나의 마음을 비추는 카드를 뒤집어 봅니다.",
+            "상대가 머물고 있는 태도와 속마음의 결을 펼쳐 봅니다.",
+            "두 사람 사이에 열릴 관계의 흐름을 조용히 확인합니다.",
+        ],
+    },
+    "crossroads": {
+        "label": "갈림길 선택",
+        "positions": ["선택 A의 결", "선택 B의 결", "중심이 될 기준"],
+        "hints": [
+            "첫 번째 선택지를 택했을 때 펼쳐질 분위기와 무게감입니다.",
+            "두 번째 선택지를 택했을 때 마주하게 될 흐름과 배움입니다.",
+            "어느 쪽을 고르더라도 흔들리지 않기 위해 붙잡아야 할 내면의 기준입니다.",
+        ],
+        "descs": [
+            "첫 번째 선택지(A)가 품은 결을 천천히 뒤집어 봅니다.",
+            "두 번째 선택지(B)가 품은 결을 나란히 펼쳐 봅니다.",
+            "흔들리지 않기 위해 붙잡아야 할 내면의 기준을 확인합니다.",
+        ],
+    },
+}
+
+
 def draw_daily_for_user(deck: list[dict[str, Any]], user_id: int) -> tuple[dict[str, Any], bool]:
     seed_raw = f"{get_kst_date_key()}:{user_id}:yeobaek".encode("utf-8")
     digest = int(hashlib.sha256(seed_raw).hexdigest(), 16)
     card = deck[digest % len(deck)]
-    is_reversed = ((digest >> 16) % 100) < 35
+    is_reversed = ((digest >> 16) % 100) < 32
     return card, is_reversed
 
 
 def draw_random_card(deck: list[dict[str, Any]]) -> tuple[dict[str, Any], bool]:
     card = random.choice(deck)
-    is_reversed = random.random() < 0.35
+    is_reversed = random.random() < 0.32
     return card, is_reversed
 
 
-def draw_three_cards(deck: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any], bool]]:
+def draw_three_cards(
+    deck: list[dict[str, Any]],
+    layout: str = "timeline",
+) -> list[tuple[str, dict[str, Any], bool]]:
     picked = random.sample(deck, 3)
-    positions = ["지난날", "오늘", "내일"]
-    return [(pos, card, random.random() < 0.35) for pos, card in zip(positions, picked)]
+    layout_meta = THREE_SPREAD_LAYOUTS.get(layout, THREE_SPREAD_LAYOUTS["timeline"])
+    positions = layout_meta["positions"]
+    return [(pos, card, random.random() < 0.32) for pos, card in zip(positions, picked)]
 
 
 ARCANA_SYMBOLISM: dict[str, str] = {
@@ -119,6 +192,59 @@ ARCANA_SYMBOLISM: dict[str, str] = {
     "cups": "컵(물)의 카드는 감정의 결, 사람 사이의 다정한 거리, 그리고 말로 다 적지 못한 속마음의 깊이를 비춥니다.",
     "swords": "소드(바람)의 카드는 생각의 명료함, 고민을 가르는 기준, 그리고 스스로에게 건네는 정직한 언어와 맞닿아 있습니다.",
     "pentacles": "펜타클(대지)의 카드는 매일의 습관, 현실의 자리, 그리고 시간을 들여 차곡차곡 쌓아 올리는 단단한 결실을 뜻합니다.",
+}
+
+ELEMENT_BY_ARCANA: dict[str, tuple[str, str]] = {
+    "major": ("원형(에테르)", "삶의 큰 전환과 가치관"),
+    "wands": ("불(火)", "의지·추진·창조의 열기"),
+    "cups": ("물(水)", "감정·공감·관계의 흐름"),
+    "swords": ("바람(風)", "이성·언어·결단의 명료함"),
+    "pentacles": ("대지(土)", "현실·습관·물질적 기반"),
+}
+
+THEME_ARCANA_LENS: dict[str, dict[str, tuple[str, str]]] = {
+    "general": {
+        "major": ("일시적 해프닝보다 지금 삶의 굵직한 방향을 조용히 확인하라는 신호입니다.", "바깥의 변화보다 내면의 준비와 태도 조율이 먼저 필요한 전환기입니다."),
+        "wands": ("생각만 하던 일을 작게라도 직접 움직여 볼 때 활력이 살아납니다.", "열정이 분산되었거나 숨이 찬 상태일 수 있어 우선순위를 덜어내는 편이 좋습니다."),
+        "cups": ("논리보다 마음의 온도와 진심을 따를 때 자연스럽게 매듭이 풀립니다.", "남을 먼저 챙기느라 미뤄 둔 내 감정의 신호를 조용히 들여다볼 차례입니다."),
+        "swords": ("모호함을 덜어내고 솔직한 언어로 기준을 세우면 시야가 맑아집니다.", "과도한 걱정이나 스스로를 몰아붙이는 생각을 잠시 내려놓을 때 숨통이 트입니다."),
+        "pentacles": ("화려한 도약보다 오늘의 작은 습관과 현실적 한 걸음이 가장 확실한 답입니다.", "속도를 내기 전에 현재의 기반과 체력, 자원이 새고 있지 않은지 점검해 보세요."),
+    },
+    "love": {
+        "major": ("관계의 흐름을 바꾸는 깊은 이해나 중요한 전환의 문턱에 서 있습니다.", "상대에게서 답을 재촉하기보다 내가 관계에서 진짜 원하는 바를 먼저 정리할 때입니다."),
+        "wands": ("따뜻한 호기심과 먼저 건네는 작은 표현이 관계의 온도를 부드럽게 높입니다.", "서두르거나 기대가 앞서면 어긋날 수 있으니 호흡을 맞추는 여유가 필요합니다."),
+        "cups": ("마음이 자연스럽게 통하고 정서적 공감이 깊어지는 다정한 흐름입니다.", "서운함을 속으로만 삭이거나 혼자 짐작하기보다 담백하게 마음을 확인해 보세요."),
+        "swords": ("애매한 침묵보다 차분하고 정직한 대화가 오해를 걷어내는 열쇠가 됩니다.", "날 선 말이나 지나친 방어심을 누그러뜨리고, 사실과 감정을 나누어 살펴보세요."),
+        "pentacles": ("거창한 고백보다 꾸준한 신뢰와 일상의 배려가 관계를 단단히 지킵니다.", "익숙함에 가려진 소중함을 돌아보고, 관계에 쏟는 시간과 정성의 균형을 살펴보세요."),
+    },
+    "career": {
+        "major": ("일과 진로에서 장기적인 방향성과 자신의 역할을 새롭게 정립할 시기입니다.", "외부의 평가나 조급함에 흔들리지 말고 원래의 기준과 강점을 다시 점검해 보세요."),
+        "wands": ("주도적으로 기획하고 실행할수록 좋은 추진력과 주목을 얻기 쉽습니다.", "한 번에 너무 많은 과제를 떠안지 말고, 핵심 하나에 불씨를 모으는 편이 효율적입니다."),
+        "cups": ("동료와의 협업, 일에 대한 애정과 보람이 성과로 자연스럽게 이어집니다.", "감정 소모가 업무 피로로 번질 수 있으니 일과 마음의 경계를 부드럽게 세워 두세요."),
+        "swords": ("객관적인 분석, 문서·전략 정리, 명확한 의사결정이 돌파구를 열어 줍니다.", "완벽주의로 시작을 미루거나 불필요한 자기검열에 갇히지 않도록 초안을 먼저 열어 보세요."),
+        "pentacles": ("실무의 완성도와 꾸준한 축적이 신뢰와 실질적인 결실로 돌아오는 흐름입니다.", "루틴의 비효율이나 놓친 세부 사항을 다듬으면 곧 안정적인 궤도를 되찾습니다."),
+    },
+    "choice": {
+        "major": ("단기적 유불리보다 앞으로의 나다움에 가까운 선택이 오래 남습니다.", "지금 당장 결론을 밀어붙이기보다 결정 뒤에 숨은 두려움을 먼저 살펴볼 때입니다."),
+        "wands": ("가슴이 먼저 반응하고 직접 움직여 보고 싶은 쪽에 생동감이 실려 있습니다.", "충동적인 도피가 아닌지 한 박자만 숨을 고른 뒤 방향을 정해도 늦지 않습니다."),
+        "cups": ("계산보다 마음이 편안해지고 오래 후회하지 않을 선택지가 답에 가깝습니다.", "타인의 시선이나 미안함 때문에 내 진심과 다른 선택을 하려는지 돌아보세요."),
+        "swords": ("장단점을 종이에 적어 냉정하게 비교하면 이미 마음속 결론이 선명해집니다.", "정보를 더 모으느라 결정이 마비되고 있다면, 가장 덜 부담스러운 기준 하나만 남겨 보세요."),
+        "pentacles": ("지속 가능하고 현실적으로 감당할 수 있는 선택이 결국 가장 단단한 결과를 만듭니다.", "당장의 손실만 피하려다 장기적인 기회를 놓치고 있지 않은지 차분히 가늠해 보세요."),
+    },
+    "mind": {
+        "major": ("마음의 한 챕터가 성숙하게 넘어가고 있으니 지금의 감정을 있는 그대로 존중해 주세요.", "억지로 괜찮은 척하기보다 잠시 속도를 줄이고 내면의 피로를 인정하는 것이 회복의 시작입니다."),
+        "wands": ("가벼운 산책이나 작은 몰입처럼 몸을 조금 움직일 때 마음의 활기가 돌아옵니다.", "번아웃 직전의 신호일 수 있으니 오늘은 해야 할 일 목록에서 하나를 과감히 비워 보세요."),
+        "cups": ("감정이 부드럽게 흐르고 있으니 따뜻한 대화나 음악, 기록으로 마음을 어루만져 보세요.", "남에게 내어 주느라 비어버린 마음의 컵을 오늘은 온전히 나 자신을 위해 채울 차례입니다."),
+        "swords": ("머릿속 복잡한 생각을 몇 줄의 문장으로 적어 내려가면 불안의 크기가 확연히 줄어듭니다.", "이미 지나간 일의 되새김질을 멈추고, 지금 당장 바꿀 수 없는 생각에서 한 발 물러서 보세요."),
+        "pentacles": ("따뜻한 식사, 충분한 수면, 정돈된 책상 같은 작은 일상의 감각이 마음을 가장 잘 지켜 줍니다.", "몸의 피로가 마음의 무게로 번진 상태일 수 있으니 단순하고 규칙적인 휴식을 먼저 챙겨 보세요."),
+    },
+    "finance": {
+        "major": ("소비와 자원의 흐름을 장기적인 가치 기준에 맞춰 재정비하기 좋은 때입니다.", "불안감에 따른 충동 지출이나 과도한 위축 사이에서 현실적인 균형을 찾아보세요."),
+        "wands": ("새로운 수입 아이디어나 자기계발에 쓰는 에너지가 활기찬 기회로 이어집니다.", "당장 눈앞의 유행이나 조급한 결정보다 실행 가능한 계획인지 먼저 점검해 보세요."),
+        "cups": ("기분 좋은 나눔과 만족감 있는 소비가 일상의 풍요로움을 키워 줍니다.", "감정적 위로용 소비가 늘고 있지 않은지 가볍게 지출 내역을 살펴볼 때입니다."),
+        "swords": ("계약·예산·고정 지출을 냉정하고 투명하게 정리할수록 불필요한 손실을 막을 수 있습니다.", "모호한 조건이나 막연한 낙관으로 넘기지 말고 숫자와 기한을 한 번 더 확인해 보세요."),
+        "pentacles": ("저축, 관리, 꾸준한 수익 기반이 안정적으로 자리 잡는 든든한 흐름입니다.", "작은 누수나 미뤄 둔 정산을 정리하면 곧 현실 감각과 여유가 단단히 돌아옵니다."),
+    },
 }
 
 ATTENDANCE_CHAPTERS: list[tuple[int, str]] = [
@@ -359,12 +485,61 @@ def get_rank_tier_title(level: int) -> str:
     return "첫 페이지를 연 독자"
 
 
+def get_next_rank_tier_info(level: int, total_pages: int) -> dict[str, Any] | None:
+    ascending = sorted(RANK_TIERS, key=lambda item: item[0])
+    for threshold, title in ascending:
+        if threshold > level:
+            needed_total = sum(100 + max(0, lv - 1) * 60 for lv in range(1, threshold))
+            pages_left = max(0, needed_total - int(total_pages))
+            return {
+                "target_level": threshold,
+                "title": title,
+                "levels_left": threshold - level,
+                "pages_left": pages_left,
+            }
+    return None
+
+
+def build_rank_roadmap_text(current_level: int) -> str:
+    ascending = sorted(RANK_TIERS, key=lambda item: item[0])
+    current_tier = get_rank_tier_title(current_level)
+    lines = ["**여백 서재 칭호 단계 (7단계)**"]
+    for threshold, title in ascending:
+        if title == current_tier:
+            lines.append(f"• **제{threshold}권 — {title}**  ◀ 현재 자리")
+        elif current_level > threshold:
+            lines.append(f"• ~~제{threshold}권 — {title}~~ (지나온 권)")
+        else:
+            lines.append(f"• 제{threshold}권 — {title}")
+    return "\n".join(lines)
+
+
 def build_rank_detail_text(profile: dict[str, Any]) -> str:
+    lv = int(profile["level"])
+    total_pages = int(profile["total_pages"])
     remaining = max(0, int(profile["needed_pages"]) - int(profile["current_pages"]))
+    gap = int(profile.get("pages_to_next_rank", 0))
+    rank_pos = int(profile.get("rank_position", 1))
+    next_tier = get_next_rank_tier_info(lv, total_pages)
+
+    gap_line = (
+        "• 서재 순위 위치: **현재 이 서재 1위 독자**입니다."
+        if rank_pos <= 1
+        else f"• 윗자리까지: **#{rank_pos - 1}위까지 {gap:,}쪽** 남음"
+    )
+    tier_line = (
+        f"• 다음 칭호: **제{next_tier['target_level']}권 「{next_tier['title']}」** 까지 "
+        f"{next_tier['levels_left']}권 · **{next_tier['pages_left']:,}쪽** 남음"
+        if next_tier
+        else "• 다음 칭호: **최고 칭호 「여백의 고전」**에 도달했습니다."
+    )
+
     return (
         f"**서재 독서 기록 상세**\n"
-        f"• 현재 권수: **제{profile['level']}권 ({get_rank_tier_title(int(profile['level']))})**\n"
-        f"• 누적 쪽수: **{profile['total_pages']:,}쪽** (다음 권까지 **{remaining:,}쪽** 남음)\n"
+        f"• 현재 권수: **제{lv}권 ({get_rank_tier_title(lv)})**\n"
+        f"• 누적 쪽수: **{total_pages:,}쪽** (다음 권까지 **{remaining:,}쪽** 남음)\n"
+        f"{gap_line}\n"
+        f"{tier_line}\n"
         f"• 활동 내역: 대화 **{profile['message_count']:,}회** · 출석 **{profile['attendance_count']:,}일** · "
         f"타로 **{profile['tarot_count']:,}회** · 책갈피 **{profile['bookmark_count']:,}건**\n\n"
         "**쪽수(경험치)가 조용히 쌓이는 순간**\n"
@@ -375,30 +550,57 @@ def build_rank_detail_text(profile: dict[str, Any]) -> str:
     )
 
 
+LEADERBOARD_SORT_LABELS: dict[str, str] = {
+    "pages": "누적 쪽수순",
+    "attendance": "서재 출석순",
+    "tarot": "타로 열람순",
+    "message": "서재 대화순",
+}
+
+
 def build_leaderboard_text(
     entries: list[dict[str, Any]],
     *,
     viewer_id: int | None = None,
     viewer_profile: dict[str, Any] | None = None,
+    sort_by: str = "pages",
+    page: int = 1,
+    total_pages_count: int = 1,
+    total_members: int = 0,
 ) -> str:
     if not entries:
         return "_아직 이 서재에 쌓인 독서 기록이 없습니다. 대화나 `/출석`, `/오늘의카드` 로 첫 쪽을 채워 보세요._"
 
-    lines = ["**이 서재의 독자 순위표 (상위 10명)**"]
-    for idx, row in enumerate(entries, start=1):
+    sort_label = LEADERBOARD_SORT_LABELS.get(sort_by, "누적 쪽수순")
+    page_tag = f" · {page}/{total_pages_count}쪽" if total_pages_count > 1 else ""
+    count_tag = f" (총 {total_members:,}명)" if total_members > 0 else ""
+    lines = [f"**이 서재의 독자 순위표 · {sort_label}{count_tag}{page_tag}**"]
+
+    start_rank = (max(1, page) - 1) * 10 + 1
+    for offset_idx, row in enumerate(entries):
+        rank_no = start_rank + offset_idx
         uid = int(row["user_id"])
         lv = int(row["level"])
         tier = get_rank_tier_title(lv)
         marker = " **(나)**" if (viewer_id is not None and uid == viewer_id) else ""
-        lines.append(
-            f"**{idx}위.** <@{uid}>{marker} — 제{lv}권 · {tier} · `{int(row['total_pages']):,}쪽`"
-        )
+        if sort_by == "attendance":
+            metric = f"`출석 {int(row['attendance_count']):,}일` · {int(row['total_pages']):,}쪽"
+        elif sort_by == "tarot":
+            metric = f"`타로 {int(row['tarot_count']):,}회` · {int(row['total_pages']):,}쪽"
+        elif sort_by == "message":
+            metric = f"`대화 {int(row['message_count']):,}회` · {int(row['total_pages']):,}쪽"
+        else:
+            metric = f"`{int(row['total_pages']):,}쪽`"
+        lines.append(f"**{rank_no}위.** <@{uid}>{marker} — 제{lv}권 · {tier} · {metric}")
 
-    if viewer_profile and int(viewer_profile.get("rank_position", 0)) > len(entries):
+    if viewer_profile and sort_by == "pages":
+        v_pos = int(viewer_profile.get("rank_position", 0))
         v_lv = int(viewer_profile["level"])
+        gap = int(viewer_profile.get("pages_to_next_rank", 0))
+        gap_note = f" · #{v_pos - 1}위까지 {gap:,}쪽" if v_pos > 1 and gap > 0 else ""
         lines.append(
-            f"\n-# 나의 현재 자리: **{viewer_profile['rank_position']}위 / {viewer_profile['total_members']}명** "
-            f"(제{v_lv}권 · {int(viewer_profile['total_pages']):,}쪽)"
+            f"\n-# 나의 현재 자리: **{v_pos}위 / {viewer_profile['total_members']}명** "
+            f"(제{v_lv}권 · {int(viewer_profile['total_pages']):,}쪽{gap_note})"
         )
     return "\n".join(lines)
 
@@ -720,62 +922,260 @@ def inject_collapsible_into_v2_payload(
     return result
 
 
-def build_card_commentary(card: dict[str, Any], is_reversed: bool) -> str:
+def _get_card_number_rank(card: dict[str, Any]) -> tuple[int | None, str | None]:
+    code = str(card.get("code", ""))
+    arcana = str(card.get("arcana", ""))
+    suffix = code[1:]
+    if not suffix.isdigit():
+        return None, None
+    n = int(suffix)
+    if arcana == "major":
+        return n, None
+    if 1 <= n <= 10:
+        return n, None
+    court_map = {
+        11: "시종(탐구와 첫 배움)",
+        12: "기사(실행과 움직임)",
+        13: "여왕(내면의 수용과 성숙)",
+        14: "왕(책임과 노련한 통솔)",
+    }
+    return n, court_map.get(n)
+
+
+def _get_numerology_nuance(rank: int | None, is_major: bool, court_role: str | None) -> str:
+    if court_role:
+        return f"인물 카드인 {court_role}의 결이 담겨 있어, 주변의 특정 인물 또는 지금 내가 취해야 할 성숙한 태도를 비춥니다."
+    if rank is None:
+        return ""
+    if is_major:
+        if rank <= 7:
+            return "메이저 전반부(0~VII)에 해당해 자아를 세우고 세상으로 첫 발을 내딛는 국면입니다."
+        if rank <= 14:
+            return "메이저 중반부(VIII~XIV)에 해당해 내면의 시험을 거쳐 균형과 성숙을 배우는 국면입니다."
+        return "메이저 후반부(XV~XXI)에 해당해 오래된 틀을 벗고 더 깊은 해방과 완성으로 나아가는 국면입니다."
+    pip_map = {
+        1: "숫자 1(에이스)은 순수한 씨앗과 새로운 가능성의 시작을 뜻합니다.",
+        2: "숫자 2는 두 마음이나 선택 사이의 균형과 조율을 뜻합니다.",
+        3: "숫자 3은 첫 결실과 확장, 타인과의 협력을 뜻합니다.",
+        4: "숫자 4는 안정된 틀과 잠시 숨을 고르는 휴식을 뜻합니다.",
+        5: "숫자 5는 익숙한 균형이 흔들리며 찾아오는 변화와 성장통을 뜻합니다.",
+        6: "숫자 6은 흔들림 뒤 찾아오는 조화, 회복, 나눔의 흐름을 뜻합니다.",
+        7: "숫자 7은 내면의 점검, 신중한 전략과 인내의 시간을 뜻합니다.",
+        8: "숫자 8은 속도감 있는 전개, 숙련, 몰입의 단계를 뜻합니다.",
+        9: "숫자 9는 완성 직전의 충만함과 홀로 서는 성숙을 뜻합니다.",
+        10: "숫자 10은 한 주기의 매듭과 다음 장으로 넘어가기 전의 정리를 뜻합니다.",
+    }
+    return pip_map.get(rank, "")
+
+
+def build_card_structural_notes(
+    card: dict[str, Any],
+    is_reversed: bool,
+    theme: str = "general",
+) -> list[str]:
+    arcana = str(card.get("arcana", "major"))
+    elem_name, elem_trait = ELEMENT_BY_ARCANA.get(arcana, ELEMENT_BY_ARCANA["major"])
+    rank, court_role = _get_card_number_rank(card)
+    num_nuance = _get_numerology_nuance(rank, arcana == "major", court_role)
+    lens_pair = THEME_ARCANA_LENS.get(theme, THEME_ARCANA_LENS["general"]).get(
+        arcana, THEME_ARCANA_LENS["general"]["major"]
+    )
+    lens_text = lens_pair[1] if is_reversed else lens_pair[0]
+    notes = [f"원소·아르카나: {card.get('arcanaLabel', '')} · {elem_name}({elem_trait})"]
+    if num_nuance:
+        notes.append(f"수비학·단계: {num_nuance}")
+    notes.append(f"주제 초점({TAROT_THEMES.get(theme, TAROT_THEMES['general'])['label']}): {lens_text}")
+    return notes
+
+
+def build_card_commentary(
+    card: dict[str, Any],
+    is_reversed: bool,
+    theme: str = "general",
+) -> str:
     orientation = card["reversed"] if is_reversed else card["upright"]
     keywords_inline = ", ".join(orientation["keywords"])
-    symbolism = ARCANA_SYMBOLISM.get(card.get("arcana", ""), "")
+    arcana = str(card.get("arcana", "major"))
+    symbolism = ARCANA_SYMBOLISM.get(arcana, "")
+    elem_name, elem_trait = ELEMENT_BY_ARCANA.get(arcana, ELEMENT_BY_ARCANA["major"])
+    rank, court_role = _get_card_number_rank(card)
+    num_nuance = _get_numerology_nuance(rank, arcana == "major", court_role)
+    theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
+    lens_pair = THEME_ARCANA_LENS.get(theme, THEME_ARCANA_LENS["general"]).get(
+        arcana, THEME_ARCANA_LENS["general"]["major"]
+    )
+    theme_lens = lens_pair[1] if is_reversed else lens_pair[0]
+
+    reversal_map = {
+        "major": f"역방향 메이저 「{card['nameKr']}」는 변화가 멈춘 것이 아니라, 바깥으로 드러나기 전 내면에서 먼저 익어 가는 전환({keywords_inline})을 뜻합니다.",
+        "wands": f"역방향 완드 「{card['nameKr']}」는 열정이 사라진 것이 아니라, 분산된 에너지를 잠시 회수해 불씨({keywords_inline})를 다시 모으라는 신호입니다.",
+        "cups": f"역방향 컵 「{card['nameKr']}」는 바깥을 향하던 감정의 결({keywords_inline})을 안쪽으로 돌려, 나 자신의 속마음을 먼저 다독이라는 신호입니다.",
+        "swords": f"역방향 소드 「{card['nameKr']}」는 날 선 긴장이 서서히 풀리거나 과도한 생각({keywords_inline})을 내려놓아야 명료함이 돌아옴을 보여 줍니다.",
+        "pentacles": f"역방향 펜타클 「{card['nameKr']}」는 결과를 서두르기보다 현실의 기반과 리듬({keywords_inline})을 차분히 재정비할 때임을 알려 줍니다.",
+    }
     if is_reversed:
-        direction_guide = (
-            f"역방향으로 놓인 「{card['nameKr']}」 카드는 나쁜 징조라기보다, "
-            f"바깥으로 서두르기 전에 안쪽의 흐름({keywords_inline})을 한 번 더 살펴보라는 조용한 쉼표입니다."
+        direction_guide = reversal_map.get(
+            arcana,
+            f"역방향으로 놓인 「{card['nameKr']}」 카드는 바깥으로 서두르기 전에 안쪽의 흐름({keywords_inline})을 한 번 더 살펴보라는 조용한 쉼표입니다.",
         )
     else:
         direction_guide = (
-            f"정방향으로 펼쳐진 「{card['nameKr']}」 카드는 지금 이 순간의 자연스러운 결({keywords_inline})을 "
-            "그대로 신뢰해도 좋다는 다정한 신호입니다."
+            f"정방향으로 펼쳐진 「{card['nameKr']}」 카드는 {elem_name}의 결({keywords_inline})이 "
+            "막힘없이 자연스럽게 흐르고 있음을 보여 주는 단정한 신호입니다."
         )
 
+    num_line = f" {num_nuance}" if num_nuance else ""
     return (
-        f"**해설 · {card['nameKr']} ({'역방향' if is_reversed else '정방향'})**\n"
-        f"{orientation['note']} {symbolism}\n\n"
+        f"**해설 · {card['nameKr']} ({'역방향' if is_reversed else '정방향'}) · {theme_meta['label']}**\n"
+        f"-# {card.get('arcanaLabel', '')} · 원소 {elem_name}({elem_trait})\n"
+        f"{orientation['note']} {symbolism}{num_line}\n\n"
         f"{direction_guide}\n"
-        f"-# 오늘의 키워드({' · '.join(orientation['keywords'])}) 중 가장 마음에 걸리는 단어 하나만 골라 질문에 답해 보세요."
+        f"**[{theme_meta['label']} 초점]** {theme_lens}\n"
+        f"-# 키워드({' · '.join(orientation['keywords'])}) 중 지금 마음에 가장 또렷이 닿는 단어 하나를 골라 질문에 답해 보세요."
     )
+
+
+def analyze_three_spread(
+    drawn: list[tuple[str, dict[str, Any], bool]],
+    theme: str = "general",
+    layout: str = "timeline",
+) -> dict[str, Any]:
+    reversed_count = sum(1 for _, _, rev in drawn if rev)
+    major_count = sum(1 for _, c, _ in drawn if c.get("arcana") == "major")
+    theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
+    layout_meta = THREE_SPREAD_LAYOUTS.get(layout, THREE_SPREAD_LAYOUTS["timeline"])
+
+    overview = ""
+    if major_count >= 2:
+        overview += f"세 장 중 {major_count}장이 메이저 아르카나로 놓여, 가벼운 하루의 기분보다 삶의 태도와 방향을 가르는 묵직한 장면이 펼쳐졌습니다. "
+    if reversed_count == 0:
+        overview += "세 장 모두 정방향으로 이어져, 에너지가 밖으로 자연스럽게 뻗어 나가며 흐름이 막힘없이 전개되는 국면입니다."
+    elif reversed_count == 3:
+        overview += "세 장 모두 역방향으로 놓여, 바깥의 속도를 잠시 늦추고 내면의 기준과 호흡을 정돈할 때 가장 단단한 해법이 열리는 시기입니다."
+    elif reversed_count == 1:
+        rev_pos, rev_card, _ = next((p, c, r) for p, c, r in drawn if r)
+        overview += f"대체로 순탄한 흐름 속에 [{rev_pos}]의 「{rev_card['nameKr']}」(역방향)가 핵심 점검 지점으로 놓여, 이 대목만 차분히 살피면 전체가 매끄럽게 풀립니다."
+    else:
+        up_pos, up_card, _ = next((p, c, r) for p, c, r in drawn if not r)
+        overview += f"내면의 재정비가 두드러지는 가운데 [{up_pos}]의 「{up_card['nameKr']}」(정방향)가 지금 가장 믿고 기댈 수 있는 중심축 역할을 합니다."
+
+    suit_counts: dict[str, int] = {"major": 0, "wands": 0, "cups": 0, "swords": 0, "pentacles": 0}
+    for _, card, _ in drawn:
+        arc = str(card.get("arcana", "major"))
+        suit_counts[arc] = suit_counts.get(arc, 0) + 1
+
+    has_fire = suit_counts["wands"] > 0
+    has_water = suit_counts["cups"] > 0
+    has_air = suit_counts["swords"] > 0
+    has_earth = suit_counts["pentacles"] > 0
+
+    if suit_counts["wands"] >= 2:
+        elemental = "불(완드)의 결이 강하게 모여 있어, 망설이기보다 직접 실행하고 열정을 표현할 때 답이 또렷해집니다."
+    elif suit_counts["cups"] >= 2:
+        elemental = "물(컵)의 결이 깊게 모여 있어, 계산이나 조건보다 진심·공감·감정의 온도를 우선해야 흐름이 풀립니다."
+    elif suit_counts["swords"] >= 2:
+        elemental = "바람(소드)의 결이 강하게 모여 있어, 생각을 맑게 정리하고 솔직한 언어로 선을 긋는 명료함이 핵심입니다."
+    elif suit_counts["pentacles"] >= 2:
+        elemental = "대지(펜타클)의 결이 단단히 모여 있어, 눈에 보이는 실천·시간·현실적 기반을 차곡차곡 쌓는 편이 가장 정확합니다."
+    elif has_fire and has_air and not has_water and not has_earth:
+        elemental = "불(완드)과 바람(소드)이 서로를 키우는 상생 배치라, 떠오른 생각과 결단이 빠르게 행동으로 번지는 명쾌한 흐름입니다."
+    elif has_water and has_earth and not has_fire and not has_air:
+        elemental = "물(컵)과 대지(펜타클)가 서로를 품는 안정적 상생 배치라, 따뜻한 마음이 현실의 신뢰와 꾸준한 결실로 이어집니다."
+    elif has_fire and has_water:
+        elemental = "불(완드)의 추진력과 물(컵)의 섬세한 감정이 함께 놓여 있어, 서두르고 싶은 마음과 조심스러운 속마음 사이의 온도 조절이 관건입니다."
+    elif has_air and has_earth:
+        elemental = "바람(소드)의 이상·판단과 대지(펜타클)의 현실 속도가 맞물려 있어, 머릿속 기준을 현실적인 작은 단계로 낮추면 실행력이 살아납니다."
+    elif major_count == 3:
+        elemental = "세 장 모두 원형(메이저)으로만 구성되어, 일상적 변수보다 내면의 선택과 시대의 흐름이 크게 작동하는 특별한 배치입니다."
+    else:
+        active_elems = [ELEMENT_BY_ARCANA[k][0] for k in ("major", "wands", "cups", "swords", "pentacles") if suit_counts[k] > 0]
+        elemental = f"{' · '.join(active_elems)}의 결이 고루 섞여 있어, 어느 한쪽에 치우치지 않고 균형 있게 상황을 바라볼 수 있는 배치입니다."
+
+    rank_infos = [_get_card_number_rank(c) for _, c, _ in drawn]
+    numeric_ranks = [r for r, _ in rank_infos if r is not None]
+    court_indices = [idx for idx, (_, role) in enumerate(rank_infos) if role is not None]
+    rank_counts: dict[int, int] = {}
+    for num in numeric_ranks:
+        rank_counts[num] = rank_counts.get(num, 0) + 1
+    repeated = next(((k, v) for k, v in rank_counts.items() if v >= 2), None)
+
+    if repeated:
+        rep_num, rep_cnt = repeated
+        rep_hints = {
+            1: "새로운 문이 열리는 시작의 에너지가 겹쳐 있습니다.",
+            2: "균형·선택·관계의 조율이 거듭 강조되고 있습니다.",
+            3: "확장과 표현, 첫 결실의 흐름이 선명하게 겹칩니다.",
+            4: "기반을 다지고 안정된 자리를 지키는 과제가 강조됩니다.",
+            5: "변화의 문턱을 건너는 성장통과 전환의 신호가 겹칩니다.",
+            6: "조화와 회복, 마음을 주고받는 흐름이 반복됩니다.",
+            7: "신중한 성찰과 내면의 전략 점검이 필요한 대목입니다.",
+            8: "빠른 전개와 집중, 습관의 축적이 핵심으로 드러납니다.",
+            9: "완성에 가까운 성숙과 자기 확신이 거듭 비칩니다.",
+            10: "한 챕터를 마무리하고 새 여백을 준비하는 매듭의 신호입니다.",
+        }
+        structural = f"수비학적으로 숫자 {rep_num}이 {rep_cnt}번 반복되어, {rep_hints.get(rep_num, '같은 단계의 메시지가 강하게 강조되고 있습니다.')}"
+    elif len(court_indices) >= 2:
+        structural = f"인물(코트) 카드가 {len(court_indices)}장 등장해, 사건 자체보다 사람 사이의 태도와 역할 변화가 핵심 변수로 작용하고 있습니다."
+    elif len(numeric_ranks) == 3 and numeric_ranks[0] < numeric_ranks[1] < numeric_ranks[2]:
+        structural = f"카드의 숫자가 상승하는 흐름({numeric_ranks[0]} → {numeric_ranks[1]} → {numeric_ranks[2]})을 그려, 시간이 갈수록 경험이 쌓이고 국면이 무르익어 가는 전개입니다."
+    elif len(numeric_ranks) == 3 and numeric_ranks[0] > numeric_ranks[1] > numeric_ranks[2]:
+        structural = f"카드의 숫자가 비워지는 흐름({numeric_ranks[0]} → {numeric_ranks[1]} → {numeric_ranks[2]})을 그려, 복잡한 짐을 덜어내고 본질과 초심으로 돌아갈수록 명쾌해지는 전개입니다."
+    elif len(court_indices) == 1:
+        c_idx = court_indices[0]
+        c_pos = drawn[c_idx][0]
+        c_role = rank_infos[c_idx][1]
+        structural = f"[{c_pos}] 자리에 인물 카드({c_role})가 놓여, 그 자리에 해당하는 사람이나 내면의 성숙한 태도가 중요한 열쇠가 됩니다."
+    else:
+        pos_list = layout_meta["positions"]
+        structural = f"세 장이 서로 다른 단계의 수비학 결을 이루며, [{pos_list[0]}]의 씨앗이 [{pos_list[1]}]을 거쳐 [{pos_list[2]}]으로 입체적으로 이어집니다."
+
+    center_card = drawn[1] if len(drawn) > 1 else drawn[0]
+    anchor_card = drawn[2] if len(drawn) > 2 else drawn[0]
+    anchor_arc = str(anchor_card[1].get("arcana", "major"))
+    anchor_pair = THEME_ARCANA_LENS.get(theme, THEME_ARCANA_LENS["general"]).get(
+        anchor_arc, THEME_ARCANA_LENS["general"]["major"]
+    )
+    anchor_lens = anchor_pair[1] if anchor_card[2] else anchor_pair[0]
+    theme_synthesis = (
+        f"[{theme_meta['label']} 종합] 중심의 「{center_card[1]['nameKr']}」({'역방향' if center_card[2] else '정방향'})를 지나 "
+        f"「{anchor_card[1]['nameKr']}」({'역방향' if anchor_card[2] else '정방향'})로 향하는 흐름입니다. {anchor_lens}"
+    )
+
+    return {
+        "overview": overview,
+        "elemental": elemental,
+        "structural": structural,
+        "theme_synthesis": theme_synthesis,
+        "structural_notes": [overview, f"원소 역학: {elemental}", f"수비학·인물 구조: {structural}", theme_synthesis],
+    }
 
 
 def build_three_spread_commentary(
     drawn: list[tuple[str, dict[str, Any], bool]],
+    theme: str = "general",
+    layout: str = "timeline",
 ) -> str:
-    reversed_count = sum(1 for _, _, rev in drawn if rev)
-    if reversed_count == 0:
-        overview = (
-            "세 장 모두 정방향으로 놓여, 지나온 시간에서 오늘과 내일로 이어지는 흐름이 "
-            "비교적 막힘없이 순탄하게 이어지고 있습니다."
-        )
-    elif reversed_count == 3:
-        overview = (
-            "세 장 모두 역방향으로 놓여, 바깥의 속도를 잠시 늦추고 내면의 여백과 호흡을 "
-            "정돈할 때 가장 큰 힘이 돌아오는 시기입니다."
-        )
-    else:
-        overview = (
-            "정방향의 추진력과 역방향의 돌아봄이 함께 섞여 있어, 밀고 나갈 일과 "
-            "잠시 숨 고를 일을 가려내면 하루가 한결 가벼워집니다."
-        )
+    analysis = analyze_three_spread(drawn, theme=theme, layout=layout)
+    theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
+    layout_meta = THREE_SPREAD_LAYOUTS.get(layout, THREE_SPREAD_LAYOUTS["timeline"])
 
-    lines = ["**세 장 흐름 해설**", overview, ""]
-    role_hints = {
-        "지난날": "지금의 마음을 만든 배경으로 작용했습니다.",
-        "오늘": "현재 가장 또렷하게 마주한 마음의 온도입니다.",
-        "내일": "앞으로 서서히 열릴 다음 페이지의 결을 예고합니다.",
-    }
-    for position, card, is_reversed in drawn:
+    lines = [
+        f"**세 장 흐름 해설 · {layout_meta['label']} ({theme_meta['label']})**",
+        analysis["overview"],
+        f"• **원소 역학**: {analysis['elemental']}",
+        f"• **수비학 · 구조**: {analysis['structural']}",
+        f"• **{analysis['theme_synthesis']}**",
+        "",
+    ]
+    hints = layout_meta["hints"]
+    for idx, (position, card, is_reversed) in enumerate(drawn):
         orientation = card["reversed"] if is_reversed else card["upright"]
         direction_label = "역방향" if is_reversed else "정방향"
         kw = " · ".join(orientation["keywords"])
+        hint = hints[idx] if idx < len(hints) else ""
         lines.append(
             f"**[{position}] {card['nameKr']} ({direction_label})**\n"
-            f"{orientation['note']} ({kw}) — {role_hints.get(position, '')}"
+            f"{orientation['note']} ({kw}) — {hint}"
         )
 
     return "\n".join(lines)
@@ -1144,8 +1544,10 @@ if HAS_COMPONENTS_V2:
             cards_payload: list[dict[str, Any]],
             image_filename: str | None = None,
             concern: str = "",
+            theme: str = "general",
             ai_reading: str | None = None,
             ai_note: str | None = None,
+            level_up_note: str | None = None,
             gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
@@ -1158,10 +1560,12 @@ if HAS_COMPONENTS_V2:
             self.cards_payload = cards_payload
             self.image_filename = image_filename
             self.concern = concern
+            self.theme = theme
             self.ai_reading = ai_reading
             self.gemini_reader = gemini_reader
             self.collapsible_placement = collapsible_placement
 
+            theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
             orientation = card["reversed"] if is_reversed else card["upright"]
             direction_label = "역방향" if is_reversed else "정방향"
             keywords = " · ".join(orientation["keywords"])
@@ -1191,7 +1595,7 @@ if HAS_COMPONENTS_V2:
                     }
                 )
 
-            commentary_body = build_card_commentary(card, is_reversed)
+            commentary_body = build_card_commentary(card, is_reversed, theme=theme)
             if ai_note:
                 commentary_body += f"\n\n-# {ai_note}"
 
@@ -1203,8 +1607,8 @@ if HAS_COMPONENTS_V2:
                     components=card_reveal_components,
                 ),
                 build_collapsible_item(
-                    label="카드 해설 펼쳐 보기",
-                    description="카드를 뒤집은 뒤, 문장과 키워드가 전하는 조용한 해설을 읽어 보세요.",
+                    label=f"카드 해설 펼쳐 보기 ({theme_meta['label']})",
+                    description="원소·수비학·주제 초점과 정·역방향 해설을 함께 읽어 보세요.",
                     expanded=False,
                     components=[
                         {
@@ -1218,12 +1622,12 @@ if HAS_COMPONENTS_V2:
                 collapsible_items.append(
                     build_collapsible_item(
                         label="여백의 맞춤 문학 해설 펼쳐 보기",
-                        description="남겨 두신 고민과 뽑힌 카드의 결을 엮어 쓴 짧은 산문 해설입니다.",
+                        description="주제·고민과 뽑힌 카드의 상징을 엮어 쓴 깊은 산문 해설입니다.",
                         expanded=False,
                         components=[
                             {
                                 "type": 10,
-                                "content": f"**여백의 맞춤 문학 해설**\n\n{ai_reading}",
+                                "content": f"**여백의 맞춤 문학 해설 ({theme_meta['label']})**\n\n{ai_reading}",
                             }
                         ],
                     )
@@ -1247,15 +1651,20 @@ if HAS_COMPONENTS_V2:
                 )
 
             concern_block = f"\n\n**적어 둔 고민**\n> {concern}" if concern else ""
+            footer_text = (
+                f"-# {level_up_note} · 여백 문학 타로"
+                if level_up_note
+                else "-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"
+            )
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 오늘의 카드 한 장을 책상 위에 내려두었습니다\n"
-                    f"-# 여백 · {mode_label} · {get_kst_date_key()}\n\n"
+                    f"-# 여백 · {mode_label} · {theme_meta['label']} · {get_kst_date_key()}\n\n"
                     "> 잠시 숨을 고른 뒤, 아래 접힌 카드를 눌러 조용히 뒤집어 보세요."
                     f"{concern_block}"
                 ),
                 row,
-                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
+                discord.ui.TextDisplay(footer_text),
                 accent_colour=COLOR_PAPER,
             )
             self.add_item(container)
@@ -1310,11 +1719,19 @@ if HAS_COMPONENTS_V2:
                 )
                 return
             await interaction.response.defer(ephemeral=True)
+            theme_meta = TAROT_THEMES.get(self.theme, TAROT_THEMES["general"])
+            structural_notes = build_card_structural_notes(
+                self.card,
+                self.is_reversed,
+                theme=self.theme,
+            )
             result = await self.gemini_reader.generate_reading(
                 user_id=interaction.user.id,
                 spread_type="daily",
                 drawn_cards=[("오늘의 문장", self.card, self.is_reversed)],
                 concern=self.concern,
+                theme_label=theme_meta["label"],
+                structural_notes=structural_notes,
                 date_key=get_kst_date_key(),
             )
             if not result["ok"]:
@@ -1325,7 +1742,7 @@ if HAS_COMPONENTS_V2:
             reply_view.add_item(
                 discord.ui.Container(
                     discord.ui.TextDisplay(
-                        f"### 여백의 깊은 문학 해설\n"
+                        f"### 여백의 깊은 문학 해설 ({theme_meta['label']})\n"
                         f"-# {self.card['numeral']}. {self.card['nameKr']} ({direction_label}) · 오늘 남은 해설 {result['remaining_today']}회\n\n"
                         f"{result['text']}"
                     ),
@@ -1345,8 +1762,11 @@ if HAS_COMPONENTS_V2:
             cards_payload: list[dict[str, Any]],
             image_filenames: list[str] | None = None,
             concern: str = "",
+            theme: str = "general",
+            layout: str = "timeline",
             ai_reading: str | None = None,
             ai_note: str | None = None,
+            level_up_note: str | None = None,
             gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
@@ -1357,16 +1777,16 @@ if HAS_COMPONENTS_V2:
             self.cards_payload = cards_payload
             self.image_filenames = image_filenames or []
             self.concern = concern
+            self.theme = theme
+            self.layout = layout
             self.ai_reading = ai_reading
             self.gemini_reader = gemini_reader
             self.collapsible_placement = collapsible_placement
 
+            theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
+            layout_meta = THREE_SPREAD_LAYOUTS.get(layout, THREE_SPREAD_LAYOUTS["timeline"])
             order_labels = ["첫 번째 카드", "두 번째 카드", "세 번째 카드"]
-            position_descs = {
-                "지난날": "지금의 마음을 만든 지난날의 카드를 천천히 뒤집어 봅니다.",
-                "오늘": "지금 이 순간 가장 또렷한 오늘의 카드를 펼쳐 봅니다.",
-                "내일": "서서히 열릴 내일의 페이지를 조용히 뒤집어 봅니다.",
-            }
+            pos_descs = layout_meta.get("descs", [])
 
             collapsible_items: list[dict[str, Any]] = []
             for idx, (position, card, is_reversed) in enumerate(drawn):
@@ -1374,6 +1794,7 @@ if HAS_COMPONENTS_V2:
                 direction_label = "역방향" if is_reversed else "정방향"
                 kw = " · ".join(orientation["keywords"])
                 order_prefix = order_labels[idx] if idx < len(order_labels) else f"{idx + 1}번째 카드"
+                pos_desc = pos_descs[idx] if idx < len(pos_descs) else f"{position} 자리에 놓인 카드를 펼쳐 봅니다."
 
                 card_components: list[dict[str, Any]] = [
                     {
@@ -1403,20 +1824,20 @@ if HAS_COMPONENTS_V2:
                 collapsible_items.append(
                     build_collapsible_item(
                         label=f"{order_prefix} · {position} 뒤집기",
-                        description=position_descs.get(position, f"{position} 자리에 놓인 카드를 펼쳐 봅니다."),
+                        description=pos_desc,
                         expanded=False,
                         components=card_components,
                     )
                 )
 
-            spread_commentary = build_three_spread_commentary(drawn)
+            spread_commentary = build_three_spread_commentary(drawn, theme=theme, layout=layout)
             if ai_note:
                 spread_commentary += f"\n\n-# {ai_note}"
 
             collapsible_items.append(
                 build_collapsible_item(
-                    label="세 장 흐름 해설 펼쳐 보기",
-                    description="세 장을 모두 뒤집은 뒤, 시간의 연결과 해설을 함께 읽어 보세요.",
+                    label=f"세 장 흐름 해설 펼쳐 보기 ({layout_meta['label']})",
+                    description="원소 상생·수비학·주제 초점을 엮은 구조 해설을 함께 읽어 보세요.",
                     expanded=False,
                     components=[
                         {
@@ -1430,12 +1851,12 @@ if HAS_COMPONENTS_V2:
                 collapsible_items.append(
                     build_collapsible_item(
                         label="여백의 깊은 흐름 해설 펼쳐 보기",
-                        description="남겨 두신 고민과 세 장의 흐름을 하나의 산문으로 엮어 쓴 해설입니다.",
+                        description="주제·고민과 세 장의 원소·배열 흐름을 하나의 산문으로 엮어 쓴 해설입니다.",
                         expanded=False,
                         components=[
                             {
                                 "type": 10,
-                                "content": f"**여백의 깊은 흐름 해설**\n\n{ai_reading}",
+                                "content": f"**여백의 깊은 흐름 해설 ({layout_meta['label']} · {theme_meta['label']})**\n\n{ai_reading}",
                             }
                         ],
                     )
@@ -1459,15 +1880,21 @@ if HAS_COMPONENTS_V2:
                 )
 
             concern_block = f"\n\n**적어 둔 고민**\n> {concern}" if concern else ""
+            positions_line = " · ".join(layout_meta["positions"])
+            footer_text = (
+                f"-# {level_up_note} · 여백 문학 타로"
+                if level_up_note
+                else "-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"
+            )
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 세 장의 카드를 책상 위에 나란히 내려두었습니다\n"
-                    f"-# 여백 · 지난날 · 오늘 · 내일 · {get_kst_date_key()}\n\n"
-                    "> 지난날부터 오늘, 그리고 내일까지 — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요."
+                    f"-# 여백 · {layout_meta['label']} ({positions_line}) · {theme_meta['label']} · {get_kst_date_key()}\n\n"
+                    f"> {positions_line} — 아래 접힌 카드를 한 장씩 천천히 뒤집어 보세요."
                     f"{concern_block}"
                 ),
                 row,
-                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
+                discord.ui.TextDisplay(footer_text),
                 accent_colour=COLOR_PAPER,
             )
             self.add_item(container)
@@ -1522,11 +1949,17 @@ if HAS_COMPONENTS_V2:
                 )
                 return
             await interaction.response.defer(ephemeral=True)
+            theme_meta = TAROT_THEMES.get(self.theme, TAROT_THEMES["general"])
+            layout_meta = THREE_SPREAD_LAYOUTS.get(self.layout, THREE_SPREAD_LAYOUTS["timeline"])
+            analysis = analyze_three_spread(self.drawn, theme=self.theme, layout=self.layout)
             result = await self.gemini_reader.generate_reading(
                 user_id=interaction.user.id,
                 spread_type="three",
                 drawn_cards=self.drawn,
                 concern=self.concern,
+                theme_label=theme_meta["label"],
+                spread_layout_label=layout_meta["label"],
+                structural_notes=analysis["structural_notes"],
                 date_key=get_kst_date_key(),
             )
             if not result["ok"]:
@@ -1540,7 +1973,7 @@ if HAS_COMPONENTS_V2:
             reply_view.add_item(
                 discord.ui.Container(
                     discord.ui.TextDisplay(
-                        f"### 여백의 깊은 흐름 해설\n"
+                        f"### 여백의 깊은 흐름 해설 ({layout_meta['label']} · {theme_meta['label']})\n"
                         f"-# {summary_names} · 오늘 남은 해설 {result['remaining_today']}회\n\n"
                         f"{result['text']}"
                     ),
@@ -2034,36 +2467,71 @@ if HAS_COMPONENTS_V2:
 
         def __init__(
             self,
+            storage: BookmarkStorage,
+            guild_id: int,
+            guild_name: str,
+            target_user: discord.abc.User,
             profile: dict[str, Any],
             reader_name: str,
             leaderboard: list[dict[str, Any]],
             image_filename: str | None = None,
+            solar_term: dict[str, Any] | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
             super().__init__(timeout=600)
+            self.storage = storage
+            self.guild_id = guild_id
+            self.guild_name = guild_name
+            self.target_user = target_user
             self.profile = profile
             self.reader_name = reader_name
             self.leaderboard = leaderboard
             self.image_filename = image_filename
+            self.solar_term = solar_term or get_solar_term_info(get_kst_date_key())
             self.collapsible_placement = collapsible_placement
 
             lv = int(profile["level"])
             tier = get_rank_tier_title(lv)
+            rank_pos = int(profile.get("rank_position", 1))
+            total_members = int(profile.get("total_members", 0))
+            gap = int(profile.get("pages_to_next_rank", 0))
             rank_label = (
-                f"서버 #{profile['rank_position']}위 / {profile['total_members']}명"
-                if int(profile.get("total_members", 0)) > 0
+                f"서버 #{rank_pos}위 / {total_members}명"
+                if total_members > 0
                 else "개인 서재 기록"
+            )
+            gap_suffix = (
+                f" · #{rank_pos - 1}위까지 {gap:,}쪽"
+                if rank_pos > 1 and gap > 0
+                else (" · 서재 1위" if total_members > 1 and rank_pos == 1 else "")
+            )
+            next_tier = get_next_rank_tier_info(lv, int(profile["total_pages"]))
+            tier_hint = (
+                f"다음 칭호: 제{next_tier['target_level']}권 「{next_tier['title']}」 ({next_tier['pages_left']:,}쪽 남음)"
+                if next_tier
+                else "최고 칭호 「여백의 고전」 도달"
             )
 
             collapsible_items = [
                 build_collapsible_item(
-                    label="상세 독서 기록 · 쪽수 적립 기준 펼쳐 보기",
-                    description="대화, 출석, 타로, 책갈피 활동 내역과 쪽수 적립 안내를 확인합니다.",
+                    label="상세 독서 기록 · 다음 칭호까지 펼쳐 보기",
+                    description=tier_hint,
                     expanded=False,
                     components=[
                         {
                             "type": 10,
                             "content": build_rank_detail_text(profile),
+                        }
+                    ],
+                ),
+                build_collapsible_item(
+                    label="여백 서재 칭호 단계표 (7단계) 보기",
+                    description="제1권부터 제40권 「여백의 고전」까지 나의 현재 자리를 확인합니다.",
+                    expanded=False,
+                    components=[
+                        {
+                            "type": 10,
+                            "content": build_rank_roadmap_text(lv),
                         }
                     ],
                 ),
@@ -2078,6 +2546,7 @@ if HAS_COMPONENTS_V2:
                                 leaderboard,
                                 viewer_id=int(profile["user_id"]),
                                 viewer_profile=profile,
+                                total_members=total_members,
                             ),
                         }
                     ],
@@ -2085,10 +2554,26 @@ if HAS_COMPONENTS_V2:
             ]
             self._collapsible_payload = build_collapsible_component(collapsible_items)
 
+            action_row = discord.ui.ActionRow()
+            action_row.add_item(
+                ActionButton(
+                    label="기록 새로고침",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_refresh,
+                )
+            )
+            action_row.add_item(
+                ActionButton(
+                    label="전체 순위표 열기",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_open_leaderboard,
+                )
+            )
+
             container_items: list[Any] = [
                 discord.ui.TextDisplay(
                     f"### {reader_name}님의 서재 랭크 카드\n"
-                    f"-# {rank_label} · 제{lv}권 ({tier}) · {profile['current_pages']:,} / {profile['needed_pages']:,}쪽 ({profile['progress_pct']}%)"
+                    f"-# {rank_label}{gap_suffix} · 제{lv}권 ({tier}) · {profile['current_pages']:,} / {profile['needed_pages']:,}쪽 ({profile['progress_pct']}%)"
                 )
             ]
             if image_filename:
@@ -2100,12 +2585,13 @@ if HAS_COMPONENTS_V2:
                         )
                     )
                 )
+            container_items.append(action_row)
             container_items.append(
                 discord.ui.TextDisplay(
-                    f"-# 여백 서재 랭크 · 누적 {profile['total_pages']:,}쪽 · {get_kst_date_key()}"
+                    f"-# 여백 서재 랭크 · {self.solar_term['name']}({self.solar_term['hanja']}) · 누적 {profile['total_pages']:,}쪽 · {get_kst_date_key()}"
                 )
             )
-            container = discord.ui.Container(*container_items, accent_colour=COLOR_UPRIGHT)
+            container = discord.ui.Container(*container_items, accent_colour=int(self.solar_term["color"]))
             self.add_item(container)
 
         def to_components(self) -> list[dict[str, Any]]:
@@ -2115,7 +2601,7 @@ if HAS_COMPONENTS_V2:
                 for comp in result:
                     if comp.get("type") == 17 and isinstance(comp.get("components"), list):
                         children = list(comp["components"])
-                        insert_idx = max(0, len(children) - 1)
+                        insert_idx = max(0, len(children) - 2)
                         children.insert(insert_idx, self._collapsible_payload)
                         children.insert(insert_idx, {"type": 14, "divider": True, "spacing": 1})
                         comp["components"] = children
@@ -2125,6 +2611,84 @@ if HAS_COMPONENTS_V2:
                 self._collapsible_payload,
                 placement="top_level",
             )
+
+        async def _on_refresh(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
+            fresh_profile = await self.storage.get_rank_profile(
+                guild_id=self.guild_id,
+                user_id=self.target_user.id,
+                display_name=self.reader_name,
+            )
+            fresh_lb = await self.storage.get_leaderboard(guild_id=self.guild_id, limit=10)
+            fresh_term = get_solar_term_info(get_kst_date_key())
+            tier_title = get_rank_tier_title(int(fresh_profile["level"]))
+            next_tier = get_next_rank_tier_info(int(fresh_profile["level"]), int(fresh_profile["total_pages"]))
+
+            files: list[discord.File] = []
+            image_filename: str | None = None
+            if HAS_PIL:
+                avatar_bytes: bytes | None = None
+                try:
+                    avatar_bytes = await asyncio.wait_for(
+                        self.target_user.display_avatar.with_size(256).read(),
+                        timeout=3.5,
+                    )
+                except Exception:
+                    avatar_bytes = None
+                image_filename = f"rank_{self.target_user.id}.png"
+                png_bytes = await asyncio.to_thread(
+                    render_rank_card_png_bytes,
+                    fresh_profile,
+                    self.reader_name,
+                    tier_title,
+                    avatar_bytes,
+                    fresh_term,
+                    next_tier,
+                )
+                files.append(discord.File(io.BytesIO(png_bytes), filename=image_filename))
+
+            fresh_view = RankCollapsibleV2View(
+                storage=self.storage,
+                guild_id=self.guild_id,
+                guild_name=self.guild_name,
+                target_user=self.target_user,
+                profile=fresh_profile,
+                reader_name=self.reader_name,
+                leaderboard=fresh_lb,
+                image_filename=image_filename,
+                solar_term=fresh_term,
+                collapsible_placement=self.collapsible_placement,
+            )
+            await interaction.edit_original_response(view=fresh_view, attachments=files)
+
+        async def _on_open_leaderboard(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer(ephemeral=True)
+            viewer_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+            page_data = await self.storage.get_leaderboard_page(
+                guild_id=self.guild_id,
+                sort_by="pages",
+                page=1,
+                per_page=10,
+            )
+            viewer_profile = await self.storage.get_rank_profile(
+                guild_id=self.guild_id,
+                user_id=interaction.user.id,
+                display_name=viewer_name,
+            )
+            lb_view = LeaderboardCollapsibleV2View(
+                storage=self.storage,
+                guild_id=self.guild_id,
+                guild_name=self.guild_name,
+                entries=page_data["entries"],
+                viewer_id=interaction.user.id,
+                viewer_profile=viewer_profile,
+                sort_by="pages",
+                page=page_data["page"],
+                total_pages_count=page_data["total_pages_count"],
+                total_members=page_data["total_members"],
+                collapsible_placement=self.collapsible_placement,
+            )
+            await interaction.followup.send(view=lb_view, ephemeral=True)
 
     class RankV2View(discord.ui.LayoutView):
         """Collapsible 미지원 환경 폴백용 /랭크 V2 뷰"""
@@ -2164,18 +2728,34 @@ if HAS_COMPONENTS_V2:
             self.add_item(discord.ui.Container(*items, accent_colour=COLOR_UPRIGHT))
 
     class LeaderboardCollapsibleV2View(discord.ui.LayoutView):
-        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /순위 뷰"""
+        """Discord Components V2 네이티브 접기(Collapsible, type=24) 기반 /순위 인터랙티브 뷰"""
 
         def __init__(
             self,
+            storage: BookmarkStorage,
+            guild_id: int,
             guild_name: str,
             entries: list[dict[str, Any]],
             viewer_id: int,
             viewer_profile: dict[str, Any],
+            sort_by: str = "pages",
+            page: int = 1,
+            total_pages_count: int = 1,
+            total_members: int = 0,
             collapsible_placement: str = "inside_container",
         ) -> None:
             super().__init__(timeout=300)
+            self.storage = storage
+            self.guild_id = guild_id
+            self.guild_name = guild_name
+            self.viewer_id = viewer_id
+            self.viewer_profile = viewer_profile
+            self.sort_by = sort_by
+            self.page = max(1, page)
+            self.total_pages_count = max(1, total_pages_count)
+            self.total_members = total_members
             self.collapsible_placement = collapsible_placement
+
             self._collapsible_payload = build_collapsible_component(
                 [
                     build_collapsible_item(
@@ -2191,19 +2771,62 @@ if HAS_COMPONENTS_V2:
                                     "• `/출석`: `+30쪽` (연속 출석 시 최대 `+30쪽` 보너스)\n"
                                     "• `/오늘의카드` · `/세장뽑기`: `+10~12쪽` (3분 쿨다운)\n"
                                     "• 책갈피 저장: `+15쪽`\n\n"
-                                    "**서재 칭호 단계**\n"
-                                    "제1권 첫 페이지를 연 독자 → 제3권 여백을 채우는 이 → 제6권 조용한 서재의 단골 → "
-                                    "제10권 계절을 기록하는 문장가 → 제15권 오래된 서재의 사서 → 제25권 달빛 아래 책장을 넘기는 이 → 제40권 여백의 고전"
+                                    f"{build_rank_roadmap_text(int(viewer_profile.get('level', 1)))}"
                                 ),
                             }
                         ],
                     )
                 ]
             )
+
+            sort_row = discord.ui.ActionRow()
+            for key, label in (
+                ("pages", "쪽수순"),
+                ("attendance", "출석순"),
+                ("tarot", "타로순"),
+                ("message", "대화순"),
+            ):
+                sort_row.add_item(
+                    ActionButton(
+                        label=label,
+                        style=(
+                            discord.ButtonStyle.primary
+                            if sort_by == key
+                            else discord.ButtonStyle.secondary
+                        ),
+                        handler=self._make_sort_handler(key),
+                    )
+                )
+
+            nav_row = discord.ui.ActionRow()
+            nav_row.add_item(
+                ActionButton(
+                    label="이전 쪽",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=self.page <= 1,
+                    handler=self._on_prev_page,
+                )
+            )
+            nav_row.add_item(
+                ActionButton(
+                    label="다음 쪽",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=self.page >= self.total_pages_count,
+                    handler=self._on_next_page,
+                )
+            )
+            nav_row.add_item(
+                ActionButton(
+                    label="내 랭크 카드 보기",
+                    style=discord.ButtonStyle.secondary,
+                    handler=self._on_my_rank_card,
+                )
+            )
+
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### {guild_name} — 여백 서재 순위표\n"
-                    f"-# 조용히 책장을 넘기며 쌓아 올린 독자들의 기록 · {get_kst_date_key()}"
+                    f"-# {LEADERBOARD_SORT_LABELS.get(sort_by, '누적 쪽수순')} · {self.page}/{self.total_pages_count}쪽 · {get_kst_date_key()}"
                 ),
                 discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
                 discord.ui.TextDisplay(
@@ -2211,9 +2834,15 @@ if HAS_COMPONENTS_V2:
                         entries,
                         viewer_id=viewer_id,
                         viewer_profile=viewer_profile,
+                        sort_by=sort_by,
+                        page=self.page,
+                        total_pages_count=self.total_pages_count,
+                        total_members=total_members,
                     )
                 ),
-                discord.ui.TextDisplay("-# /랭크 로 나만의 서재 랭크 카드 이미지를 펼쳐 볼 수 있습니다."),
+                sort_row,
+                nav_row,
+                discord.ui.TextDisplay("-# 정렬 버튼으로 출석·타로·대화 기준 순위도 조용히 살펴볼 수 있습니다."),
                 accent_colour=COLOR_UPRIGHT,
             )
             self.add_item(container)
@@ -2234,6 +2863,116 @@ if HAS_COMPONENTS_V2:
                 base_payload,
                 self._collapsible_payload,
                 placement="top_level",
+            )
+
+        def _make_sort_handler(self, target_sort: str):
+            async def _handler(interaction: discord.Interaction) -> None:
+                await self._reload_page(interaction, sort_by=target_sort, page=1)
+
+            return _handler
+
+        async def _on_prev_page(self, interaction: discord.Interaction) -> None:
+            await self._reload_page(interaction, sort_by=self.sort_by, page=max(1, self.page - 1))
+
+        async def _on_next_page(self, interaction: discord.Interaction) -> None:
+            await self._reload_page(
+                interaction,
+                sort_by=self.sort_by,
+                page=min(self.total_pages_count, self.page + 1),
+            )
+
+        async def _reload_page(
+            self,
+            interaction: discord.Interaction,
+            *,
+            sort_by: str,
+            page: int,
+        ) -> None:
+            viewer_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+            page_data = await self.storage.get_leaderboard_page(
+                guild_id=self.guild_id,
+                sort_by=sort_by,
+                page=page,
+                per_page=10,
+            )
+            viewer_profile = await self.storage.get_rank_profile(
+                guild_id=self.guild_id,
+                user_id=interaction.user.id,
+                display_name=viewer_name,
+            )
+            updated_view = LeaderboardCollapsibleV2View(
+                storage=self.storage,
+                guild_id=self.guild_id,
+                guild_name=self.guild_name,
+                entries=page_data["entries"],
+                viewer_id=interaction.user.id,
+                viewer_profile=viewer_profile,
+                sort_by=sort_by,
+                page=page_data["page"],
+                total_pages_count=page_data["total_pages_count"],
+                total_members=page_data["total_members"],
+                collapsible_placement=self.collapsible_placement,
+            )
+            await interaction.response.edit_message(view=updated_view)
+
+        async def _on_my_rank_card(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer(ephemeral=True)
+            reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
+            profile = await self.storage.get_rank_profile(
+                guild_id=self.guild_id,
+                user_id=interaction.user.id,
+                display_name=reader_name,
+            )
+            leaderboard = await self.storage.get_leaderboard(guild_id=self.guild_id, limit=10)
+            solar_term = get_solar_term_info(get_kst_date_key())
+            tier_title = get_rank_tier_title(int(profile["level"]))
+            next_tier = get_next_rank_tier_info(int(profile["level"]), int(profile["total_pages"]))
+
+            image_filename: str | None = None
+            raw_files: list[tuple[str, bytes]] = []
+            if HAS_PIL:
+                avatar_bytes: bytes | None = None
+                try:
+                    avatar_bytes = await asyncio.wait_for(
+                        interaction.user.display_avatar.with_size(256).read(),
+                        timeout=3.5,
+                    )
+                except Exception:
+                    avatar_bytes = None
+                image_filename = f"rank_{interaction.user.id}.png"
+                png_bytes = await asyncio.to_thread(
+                    render_rank_card_png_bytes,
+                    profile,
+                    reader_name,
+                    tier_title,
+                    avatar_bytes,
+                    solar_term,
+                    next_tier,
+                )
+                raw_files.append((image_filename, png_bytes))
+
+            await _send_collapsible_v2_message(
+                interaction=interaction,
+                make_collapsible_view=lambda placement: RankCollapsibleV2View(
+                    storage=self.storage,
+                    guild_id=self.guild_id,
+                    guild_name=self.guild_name,
+                    target_user=interaction.user,
+                    profile=profile,
+                    reader_name=reader_name,
+                    leaderboard=leaderboard,
+                    image_filename=image_filename,
+                    solar_term=solar_term,
+                    collapsible_placement=placement,
+                ),
+                raw_files=raw_files,
+                make_button_fallback_view=lambda: RankV2View(
+                    profile=profile,
+                    reader_name=reader_name,
+                    leaderboard=leaderboard,
+                    image_filename=image_filename,
+                ),
+                ephemeral=True,
             )
 
     class LeaderboardFallbackV2View(discord.ui.LayoutView):
@@ -3084,24 +3823,28 @@ class YeobaekBot(commands.Bot):
             return True
         return await self.is_owner(user)
 
-    async def award_tarot_pages(self, interaction: discord.Interaction, amount: int) -> None:
+    async def award_tarot_pages(self, interaction: discord.Interaction, amount: int) -> str | None:
         guild_id = interaction.guild_id or 0
         key = (guild_id, interaction.user.id)
         now_ts = time.monotonic()
         if now_ts - self._tarot_xp_cooldowns.get(key, 0.0) < 180.0:
-            return
+            return None
         self._tarot_xp_cooldowns[key] = now_ts
         reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
         try:
-            await self.storage.add_rank_pages(
+            updated = await self.storage.add_rank_pages(
                 guild_id=guild_id,
                 user_id=interaction.user.id,
                 display_name=reader_name,
                 delta_pages=amount,
                 source="tarot",
             )
+            if updated.get("leveled_up"):
+                lv = int(updated["level"])
+                return f"새 권이 열렸습니다 · 제{lv}권 「{get_rank_tier_title(lv)}」"
         except Exception as exc:
             print(f"[여백] 타로 쪽수 적립 생략: {exc}")
+        return None
 
     async def on_message(self, message: discord.Message) -> None:
         if not message.author.bot:
@@ -3114,13 +3857,23 @@ class YeobaekBot(commands.Bot):
                     reader_name = getattr(message.author, "display_name", "") or message.author.name
                     gain = random.randint(8, 14)
                     try:
-                        await self.storage.add_rank_pages(
+                        updated = await self.storage.add_rank_pages(
                             guild_id=message.guild.id,
                             user_id=message.author.id,
                             display_name=reader_name,
                             delta_pages=gain,
                             source="message",
                         )
+                        if updated.get("leveled_up"):
+                            lv = int(updated["level"])
+                            tier = get_rank_tier_title(lv)
+                            try:
+                                await message.channel.send(
+                                    f"-# 서재에 새 권이 열렸습니다 — {message.author.mention}님, **제{lv}권 「{tier}」**에 도달했습니다. (`/랭크`로 확인)",
+                                    delete_after=25.0,
+                                )
+                            except discord.HTTPException:
+                                pass
                     except Exception as exc:
                         print(f"[여백] 대화 쪽수 적립 생략: {exc}")
         await self.process_commands(message)
@@ -3227,9 +3980,10 @@ async def _send_collapsible_v2_message(
     await interaction.followup.send(view=fallback_view, ephemeral=ephemeral)
 
 
-@bot.tree.command(name="오늘의카드", description="하루 한 장, 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
+@bot.tree.command(name="오늘의카드", description="하루 한 장, 주제와 마음에 맞춘 오늘의 문장과 질문 하나를 펼쳐 봅니다.")
 @app_commands.describe(
     방식="오늘의 고정 카드를 볼지, 새로운 한 장을 뽑을지 고릅니다.",
+    주제="해설의 초점을 맞출 주제 (선택 · 연애, 일, 선택, 마음 등)",
     고민="마음속 짧은 고민 (선택 · 입력 시 카드와 고민을 엮은 여백의 맞춤 문학 해설이 함께 열립니다)",
     비공개="나에게만 조용히 보이게 할지 선택합니다. (고민을 적을 때 추천)",
 )
@@ -3237,15 +3991,26 @@ async def _send_collapsible_v2_message(
     방식=[
         app_commands.Choice(name="오늘의 고정 카드 (하루 한 장)", value="daily"),
         app_commands.Choice(name="새로운 카드 한 장 뽑기", value="random"),
-    ]
+    ],
+    주제=[
+        app_commands.Choice(name="전반적 흐름", value="general"),
+        app_commands.Choice(name="연애 · 관계", value="love"),
+        app_commands.Choice(name="일 · 진로", value="career"),
+        app_commands.Choice(name="선택 · 갈림길", value="choice"),
+        app_commands.Choice(name="마음 · 휴식", value="mind"),
+        app_commands.Choice(name="금전 · 일상", value="finance"),
+    ],
 )
 async def slash_daily_card(
     interaction: discord.Interaction,
     방식: app_commands.Choice[str] | None = None,
+    주제: app_commands.Choice[str] | None = None,
     고민: str | None = None,
     비공개: bool = False,
 ) -> None:
     mode = 방식.value if 방식 else "daily"
+    theme = 주제.value if 주제 else "general"
+    theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
     clean_concern = (고민 or "").strip()[:180]
     if mode == "daily":
         card, is_reversed = draw_daily_for_user(bot.deck, interaction.user.id)
@@ -3267,8 +4032,9 @@ async def slash_daily_card(
             "question": orientation["question"],
         }
     ]
-    await bot.award_tarot_pages(interaction, 10)
+    level_up_note = await bot.award_tarot_pages(interaction, 10)
     await bot.storage.record_arcana_draws(interaction.user.id, [str(card.get("arcana", ""))])
+    structural_notes = build_card_structural_notes(card, is_reversed, theme=theme)
 
     if HAS_COMPONENTS_V2:
         await interaction.response.defer(ephemeral=비공개)
@@ -3293,6 +4059,8 @@ async def slash_daily_card(
                     spread_type="daily",
                     drawn_cards=[("오늘의 문장", card, is_reversed)],
                     concern=clean_concern,
+                    theme_label=theme_meta["label"],
+                    structural_notes=structural_notes,
                     date_key=get_kst_date_key(),
                 )
                 if res["ok"]:
@@ -3313,8 +4081,10 @@ async def slash_daily_card(
                 cards_payload=cards_payload,
                 image_filename=image_filename,
                 concern=clean_concern,
+                theme=theme,
                 ai_reading=ai_reading,
                 ai_note=ai_note,
+                level_up_note=level_up_note,
                 gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
@@ -3338,11 +4108,13 @@ async def slash_daily_card(
                 spread_type="daily",
                 drawn_cards=[("오늘의 문장", card, is_reversed)],
                 concern=clean_concern,
+                theme_label=theme_meta["label"],
+                structural_notes=structural_notes,
                 date_key=get_kst_date_key(),
             )
             if res["ok"]:
                 embed.add_field(
-                    name="여백의 맞춤 문학 해설",
+                    name=f"여백의 맞춤 문학 해설 ({theme_meta['label']})",
                     value=res["text"][:1024],
                     inline=False,
                 )
@@ -3363,18 +4135,42 @@ async def slash_daily_card(
         await interaction.followup.send(embed=embed, view=fallback_view, ephemeral=비공개)
 
 
-@bot.tree.command(name="세장뽑기", description="지난날과 오늘, 그리고 내일의 흐름을 세 장의 카드로 펼칩니다.")
+@bot.tree.command(name="세장뽑기", description="시간·해법·관계·선택 중 원하는 배열로 세 장의 카드를 정밀하게 펼칩니다.")
 @app_commands.describe(
+    배열="세 장의 카드가 놓일 자리 구성을 고릅니다.",
+    주제="해설의 초점을 맞출 주제 (선택 · 연애, 일, 선택, 마음 등)",
     고민="세 장의 흐름으로 읽어 보고 싶은 짧은 고민 (선택 · 입력 시 맞춤 흐름 해설이 함께 열립니다)",
     비공개="나에게만 조용히 보이게 할지 선택합니다. (고민을 적을 때 추천)",
 )
+@app_commands.choices(
+    배열=[
+        app_commands.Choice(name="시간의 흐름 (지난날 · 오늘 · 내일)", value="timeline"),
+        app_commands.Choice(name="상황과 해법 (현재 상황 · 숨은 걸림돌 · 지금의 조언)", value="insight"),
+        app_commands.Choice(name="관계의 거울 (나의 마음 · 상대의 결 · 관계의 흐름)", value="relation"),
+        app_commands.Choice(name="갈림길 선택 (선택 A · 선택 B · 중심 기준)", value="crossroads"),
+    ],
+    주제=[
+        app_commands.Choice(name="전반적 흐름", value="general"),
+        app_commands.Choice(name="연애 · 관계", value="love"),
+        app_commands.Choice(name="일 · 진로", value="career"),
+        app_commands.Choice(name="선택 · 갈림길", value="choice"),
+        app_commands.Choice(name="마음 · 휴식", value="mind"),
+        app_commands.Choice(name="금전 · 일상", value="finance"),
+    ],
+)
 async def slash_three_cards(
     interaction: discord.Interaction,
+    배열: app_commands.Choice[str] | None = None,
+    주제: app_commands.Choice[str] | None = None,
     고민: str | None = None,
     비공개: bool = False,
 ) -> None:
+    layout = 배열.value if 배열 else "timeline"
+    theme = 주제.value if 주제 else "general"
+    theme_meta = TAROT_THEMES.get(theme, TAROT_THEMES["general"])
+    layout_meta = THREE_SPREAD_LAYOUTS.get(layout, THREE_SPREAD_LAYOUTS["timeline"])
     clean_concern = (고민 or "").strip()[:180]
-    drawn = draw_three_cards(bot.deck)
+    drawn = draw_three_cards(bot.deck, layout=layout)
     cards_payload = []
     for position, card, is_reversed in drawn:
         orientation = card["reversed"] if is_reversed else card["upright"]
@@ -3390,11 +4186,13 @@ async def slash_three_cards(
                 "question": orientation["question"],
             }
         )
-    await bot.award_tarot_pages(interaction, 12)
+    level_up_note = await bot.award_tarot_pages(interaction, 12)
     await bot.storage.record_arcana_draws(
         interaction.user.id,
         [str(c.get("arcana", "")) for _, c, _ in drawn],
     )
+    analysis = analyze_three_spread(drawn, theme=theme, layout=layout)
+
     if HAS_COMPONENTS_V2:
         await interaction.response.defer(ephemeral=비공개)
         image_filenames: list[str] = []
@@ -3419,6 +4217,9 @@ async def slash_three_cards(
                     spread_type="three",
                     drawn_cards=drawn,
                     concern=clean_concern,
+                    theme_label=theme_meta["label"],
+                    spread_layout_label=layout_meta["label"],
+                    structural_notes=analysis["structural_notes"],
                     date_key=get_kst_date_key(),
                 )
                 if res["ok"]:
@@ -3437,8 +4238,11 @@ async def slash_three_cards(
                 cards_payload=cards_payload,
                 image_filenames=image_filenames,
                 concern=clean_concern,
+                theme=theme,
+                layout=layout,
                 ai_reading=ai_reading,
                 ai_note=ai_note,
+                level_up_note=level_up_note,
                 gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
@@ -3460,11 +4264,14 @@ async def slash_three_cards(
                 spread_type="three",
                 drawn_cards=drawn,
                 concern=clean_concern,
+                theme_label=theme_meta["label"],
+                spread_layout_label=layout_meta["label"],
+                structural_notes=analysis["structural_notes"],
                 date_key=get_kst_date_key(),
             )
             if res["ok"]:
                 embed.add_field(
-                    name="여백의 깊은 흐름 해설",
+                    name=f"여백의 깊은 흐름 해설 ({layout_meta['label']})",
                     value=res["text"][:1024],
                     inline=False,
                 )
@@ -3707,11 +4514,15 @@ async def slash_my_library(
         await interaction.response.send_message(embed=embed, files=files, ephemeral=비공개)
 
 
-@bot.tree.command(name="랭크", description="서재 랭크 카드(이미지)와 현재 권수·쪽수·서버 순위를 펼쳐 봅니다.")
-@app_commands.describe(대상="랭크 카드를 확인할 독자 (비워 두면 본인의 랭크 카드를 봅니다)")
+@bot.tree.command(name="랭크", description="서재 랭크 카드(이미지)와 현재 권수·쪽수·다음 칭호·서버 순위를 펼쳐 봅니다.")
+@app_commands.describe(
+    대상="랭크 카드를 확인할 독자 (비워 두면 본인의 랭크 카드를 봅니다)",
+    비공개="나에게만 조용히 보이게 할지 선택합니다.",
+)
 async def slash_rank(
     interaction: discord.Interaction,
     대상: discord.Member | None = None,
+    비공개: bool = False,
 ) -> None:
     target = 대상 or interaction.user
     if target.bot:
@@ -3722,6 +4533,7 @@ async def slash_rank(
         return
 
     guild_id = interaction.guild_id or 0
+    guild_name = interaction.guild.name if interaction.guild else "개인 서재"
     reader_name = getattr(target, "display_name", "") or target.name
     profile = await bot.storage.get_rank_profile(
         guild_id=guild_id,
@@ -3729,10 +4541,12 @@ async def slash_rank(
         display_name=reader_name,
     )
     leaderboard = await bot.storage.get_leaderboard(guild_id=guild_id, limit=10)
+    solar_term = get_solar_term_info(get_kst_date_key())
     tier_title = get_rank_tier_title(int(profile["level"]))
+    next_tier = get_next_rank_tier_info(int(profile["level"]), int(profile["total_pages"]))
 
     if HAS_COMPONENTS_V2:
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=비공개)
         image_filename: str | None = None
         raw_files: list[tuple[str, bytes]] = []
         if HAS_PIL:
@@ -3752,16 +4566,23 @@ async def slash_rank(
                 reader_name,
                 tier_title,
                 avatar_bytes,
+                solar_term,
+                next_tier,
             )
             raw_files.append((image_filename, png_bytes))
 
         await _send_collapsible_v2_message(
             interaction=interaction,
             make_collapsible_view=lambda placement: RankCollapsibleV2View(
+                storage=bot.storage,
+                guild_id=guild_id,
+                guild_name=guild_name,
+                target_user=target,
                 profile=profile,
                 reader_name=reader_name,
                 leaderboard=leaderboard,
                 image_filename=image_filename,
+                solar_term=solar_term,
                 collapsible_placement=placement,
             ),
             raw_files=raw_files,
@@ -3771,6 +4592,7 @@ async def slash_rank(
                 leaderboard=leaderboard,
                 image_filename=image_filename,
             ),
+            ephemeral=비공개,
         )
     else:
         embed = build_rank_embed(profile, reader_name, leaderboard, expanded=True)
@@ -3790,19 +4612,43 @@ async def slash_rank(
                 reader_name,
                 tier_title,
                 avatar_bytes,
+                solar_term,
+                next_tier,
             )
             fname = f"rank_{target.id}.png"
             files.append(discord.File(io.BytesIO(png_bytes), filename=fname))
             embed.set_image(url=f"attachment://{fname}")
-        await interaction.response.send_message(embed=embed, files=files)
+        await interaction.response.send_message(embed=embed, files=files, ephemeral=비공개)
 
 
-@bot.tree.command(name="순위", description="이 서재에서 가장 많은 쪽수를 쌓은 독자 순위표를 펼쳐 봅니다.")
-async def slash_leaderboard(interaction: discord.Interaction) -> None:
+@bot.tree.command(name="순위", description="이 서재의 독자 순위표를 쪽수·출석·타로·대화 기준으로 펼쳐 봅니다.")
+@app_commands.describe(
+    정렬="순위표를 정렬할 기준을 고릅니다.",
+    비공개="나에게만 조용히 보이게 할지 선택합니다.",
+)
+@app_commands.choices(
+    정렬=[
+        app_commands.Choice(name="누적 쪽수순 (기본)", value="pages"),
+        app_commands.Choice(name="서재 출석순", value="attendance"),
+        app_commands.Choice(name="타로 열람순", value="tarot"),
+        app_commands.Choice(name="서재 대화순", value="message"),
+    ]
+)
+async def slash_leaderboard(
+    interaction: discord.Interaction,
+    정렬: app_commands.Choice[str] | None = None,
+    비공개: bool = False,
+) -> None:
+    sort_by = 정렬.value if 정렬 else "pages"
     guild_id = interaction.guild_id or 0
     guild_name = interaction.guild.name if interaction.guild else "개인 서재"
     reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
-    entries = await bot.storage.get_leaderboard(guild_id=guild_id, limit=10)
+    page_data = await bot.storage.get_leaderboard_page(
+        guild_id=guild_id,
+        sort_by=sort_by,
+        page=1,
+        per_page=10,
+    )
     viewer_profile = await bot.storage.get_rank_profile(
         guild_id=guild_id,
         user_id=interaction.user.id,
@@ -3810,36 +4656,47 @@ async def slash_leaderboard(interaction: discord.Interaction) -> None:
     )
 
     if HAS_COMPONENTS_V2:
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=비공개)
         await _send_collapsible_v2_message(
             interaction=interaction,
             make_collapsible_view=lambda placement: LeaderboardCollapsibleV2View(
+                storage=bot.storage,
+                guild_id=guild_id,
                 guild_name=guild_name,
-                entries=entries,
+                entries=page_data["entries"],
                 viewer_id=interaction.user.id,
                 viewer_profile=viewer_profile,
+                sort_by=sort_by,
+                page=page_data["page"],
+                total_pages_count=page_data["total_pages_count"],
+                total_members=page_data["total_members"],
                 collapsible_placement=placement,
             ),
             raw_files=[],
             make_button_fallback_view=lambda: LeaderboardFallbackV2View(
                 guild_name=guild_name,
-                entries=entries,
+                entries=page_data["entries"],
                 viewer_id=interaction.user.id,
                 viewer_profile=viewer_profile,
             ),
+            ephemeral=비공개,
         )
     else:
         embed = discord.Embed(
-            title=f"{guild_name} — 여백 서재 순위표",
+            title=f"{guild_name} — 여백 서재 순위표 ({LEADERBOARD_SORT_LABELS.get(sort_by, '누적 쪽수순')})",
             description=build_leaderboard_text(
-                entries,
+                page_data["entries"],
                 viewer_id=interaction.user.id,
                 viewer_profile=viewer_profile,
+                sort_by=sort_by,
+                page=page_data["page"],
+                total_pages_count=page_data["total_pages_count"],
+                total_members=page_data["total_members"],
             ),
             color=COLOR_UPRIGHT,
         )
         embed.set_footer(text=f"여백 서재 랭크 · {get_kst_date_key()}")
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, ephemeral=비공개)
 
 
 @bot.tree.command(name="타로사전", description="78장 서재 도감에서 원하는 카드의 정·역방향 문장과 해설을 찾아봅니다.")
