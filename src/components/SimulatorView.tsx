@@ -420,11 +420,6 @@ export function SimulatorView({
   const [rankDetailOpen, setRankDetailOpen] = useState(false);
   const [rankRoadmapOpen, setRankRoadmapOpen] = useState(false);
   const [rankBoardOpen, setRankBoardOpen] = useState(false);
-  const [levelUpNotice, setLevelUpNotice] = useState<{
-    oldLevel: number;
-    newLevel: number;
-    tierTitle: string;
-  } | null>(null);
 
   useEffect(() => {
     try {
@@ -477,26 +472,14 @@ export function SimulatorView({
     delta: number,
     source: 'message' | 'attendance' | 'tarot' | 'bookmark'
   ) => {
-    setRankState((prev) => {
-      const oldLevel = computeRankProgress(prev.totalPages).level;
-      const nextTotal = prev.totalPages + delta;
-      const nextProgress = computeRankProgress(nextTotal);
-      if (nextProgress.level > oldLevel) {
-        setLevelUpNotice({
-          oldLevel,
-          newLevel: nextProgress.level,
-          tierTitle: nextProgress.tierTitle,
-        });
-      }
-      return {
-        ...prev,
-        totalPages: nextTotal,
-        messageCount: prev.messageCount + (source === 'message' ? 1 : 0),
-        attendanceCount: prev.attendanceCount + (source === 'attendance' ? 1 : 0),
-        tarotCount: prev.tarotCount + (source === 'tarot' ? 1 : 0),
-        bookmarkCount: prev.bookmarkCount + (source === 'bookmark' ? 1 : 0),
-      };
-    });
+    setRankState((prev) => ({
+      ...prev,
+      totalPages: prev.totalPages + delta,
+      messageCount: prev.messageCount + (source === 'message' ? 1 : 0),
+      attendanceCount: prev.attendanceCount + (source === 'attendance' ? 1 : 0),
+      tarotCount: prev.tarotCount + (source === 'tarot' ? 1 : 0),
+      bookmarkCount: prev.bookmarkCount + (source === 'bookmark' ? 1 : 0),
+    }));
   };
 
   const handleCheckInToday = () => {
@@ -1871,9 +1854,9 @@ export function SimulatorView({
                     조용히 쌓이는 서재의 쪽수
                   </h3>
                   <p className="text-xs text-[#44403C] leading-[1.75] mt-2">
-                    서버 대화, 출석, 타로, 책갈피 활동이 쪽수로 쌓입니다. 실제 봇에서는 현재 24절기
-                    잉크 색과 다음 칭호 이정표가 담긴 900×360 고서 장서표 PNG 랭크 카드를 생성하고,
-                    새 권에 오르면 조용한 축하 안내를 건넵니다.
+                    서버 대화, 출석, 타로, 책갈피 활동이 별도 알림 없이 조용히 쪽수로 쌓입니다. 실제
+                    봇에서는 현재 24절기 잉크 색과 다음 칭호 이정표가 담긴 900×360 고서 장서표 PNG
+                    랭크 카드를 생성합니다.
                   </p>
                 </div>
 
@@ -1915,14 +1898,7 @@ export function SimulatorView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => addSimPages(90, 'tarot')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-[#D6CEBE] text-[#1C1917] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    승급 체험 +90쪽
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
+                    onClick={() =>
                       setRankState({
                         readerName: '여백의 독자',
                         totalPages: 0,
@@ -1930,9 +1906,8 @@ export function SimulatorView({
                         attendanceCount: 0,
                         tarotCount: 0,
                         bookmarkCount: 0,
-                      });
-                      setLevelUpNotice(null);
-                    }}
+                      })
+                    }
                     className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-[#D6CEBE] text-[#44403C] rounded-md hover:bg-[#F3EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -1941,7 +1916,7 @@ export function SimulatorView({
                 </div>
 
                 <div className="pt-3 border-t border-[#E5DFD5] space-y-1 text-[11px] text-[#6B655E]">
-                  <p>· 서버 대화: 1분마다 8~14쪽 (조용히 자동 적립 · 승급 시 25초 뒤 자동 소멸 안내)</p>
+                  <p>· 서버 대화: 1분마다 8~14쪽 (별도 알림 없이 조용히 자동 적립)</p>
                   <p>· /출석: +30쪽 (연속 3일 이상 최대 +30쪽 보너스)</p>
                   <p>· /오늘의카드 · /세장뽑기: +10~12쪽 / 책갈피: +15쪽</p>
                   <p>· /랭크 · /순위 모두 비공개 옵션과 실시간 새로고침 지원</p>
@@ -1950,27 +1925,6 @@ export function SimulatorView({
             </div>
 
             <div className="lg:col-span-8 space-y-6">
-              {levelUpNotice && (
-                <div className="border border-[#14532D]/35 bg-[#F4F8F5] rounded-md px-5 py-3.5 flex items-center justify-between gap-4">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-medium text-[#14532D]">
-                      새 권이 조용히 열렸습니다 · 제{levelUpNotice.oldLevel}권 → 제{levelUpNotice.newLevel}권
-                    </p>
-                    <p className="font-serif-kr text-sm text-[#1C1917]">
-                      {rankState.readerName || '여백의 독자'}님의 서재가 이제 제{levelUpNotice.newLevel}권 「
-                      {levelUpNotice.tierTitle}」에 닿았습니다.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setLevelUpNotice(null)}
-                    aria-label="승급 안내 닫기"
-                    className="p-1 text-[#6B655E] hover:text-[#1C1917] cursor-pointer shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
 
               {embedPreview ? (
                 <div className="bg-[#313338] text-[#DBDEE1] rounded-md p-6">

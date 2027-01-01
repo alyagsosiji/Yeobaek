@@ -1555,7 +1555,6 @@ if HAS_COMPONENTS_V2:
             theme: str = "general",
             ai_reading: str | None = None,
             ai_note: str | None = None,
-            level_up_note: str | None = None,
             gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
@@ -1659,11 +1658,6 @@ if HAS_COMPONENTS_V2:
                 )
 
             concern_block = f"\\n\\n**적어 둔 고민**\\n> {concern}" if concern else ""
-            footer_text = (
-                f"-# {level_up_note} · 여백 문학 타로"
-                if level_up_note
-                else "-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"
-            )
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 오늘의 카드 한 장을 책상 위에 내려두었습니다\\n"
@@ -1672,7 +1666,7 @@ if HAS_COMPONENTS_V2:
                     f"{concern_block}"
                 ),
                 row,
-                discord.ui.TextDisplay(footer_text),
+                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
                 accent_colour=COLOR_PAPER,
             )
             self.add_item(container)
@@ -1774,7 +1768,6 @@ if HAS_COMPONENTS_V2:
             layout: str = "timeline",
             ai_reading: str | None = None,
             ai_note: str | None = None,
-            level_up_note: str | None = None,
             gemini_reader: GeminiLiteraryReader | None = None,
             collapsible_placement: str = "inside_container",
         ) -> None:
@@ -1889,11 +1882,6 @@ if HAS_COMPONENTS_V2:
 
             concern_block = f"\\n\\n**적어 둔 고민**\\n> {concern}" if concern else ""
             positions_line = " · ".join(layout_meta["positions"])
-            footer_text = (
-                f"-# {level_up_note} · 여백 문학 타로"
-                if level_up_note
-                else "-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"
-            )
             container = discord.ui.Container(
                 discord.ui.TextDisplay(
                     f"### 세 장의 카드를 책상 위에 나란히 내려두었습니다\\n"
@@ -1902,7 +1890,7 @@ if HAS_COMPONENTS_V2:
                     f"{concern_block}"
                 ),
                 row,
-                discord.ui.TextDisplay(footer_text),
+                discord.ui.TextDisplay("-# 여백 · 오늘의 문장 사이에 조용히 끼워 두는 타로"),
                 accent_colour=COLOR_PAPER,
             )
             self.add_item(container)
@@ -3831,28 +3819,24 @@ class YeobaekBot(commands.Bot):
             return True
         return await self.is_owner(user)
 
-    async def award_tarot_pages(self, interaction: discord.Interaction, amount: int) -> str | None:
+    async def award_tarot_pages(self, interaction: discord.Interaction, amount: int) -> None:
         guild_id = interaction.guild_id or 0
         key = (guild_id, interaction.user.id)
         now_ts = time.monotonic()
         if now_ts - self._tarot_xp_cooldowns.get(key, 0.0) < 180.0:
-            return None
+            return
         self._tarot_xp_cooldowns[key] = now_ts
         reader_name = getattr(interaction.user, "display_name", "") or interaction.user.name
         try:
-            updated = await self.storage.add_rank_pages(
+            await self.storage.add_rank_pages(
                 guild_id=guild_id,
                 user_id=interaction.user.id,
                 display_name=reader_name,
                 delta_pages=amount,
                 source="tarot",
             )
-            if updated.get("leveled_up"):
-                lv = int(updated["level"])
-                return f"새 권이 열렸습니다 · 제{lv}권 「{get_rank_tier_title(lv)}」"
         except Exception as exc:
             print(f"[여백] 타로 쪽수 적립 생략: {exc}")
-        return None
 
     async def on_message(self, message: discord.Message) -> None:
         if not message.author.bot:
@@ -3865,23 +3849,13 @@ class YeobaekBot(commands.Bot):
                     reader_name = getattr(message.author, "display_name", "") or message.author.name
                     gain = random.randint(8, 14)
                     try:
-                        updated = await self.storage.add_rank_pages(
+                        await self.storage.add_rank_pages(
                             guild_id=message.guild.id,
                             user_id=message.author.id,
                             display_name=reader_name,
                             delta_pages=gain,
                             source="message",
                         )
-                        if updated.get("leveled_up"):
-                            lv = int(updated["level"])
-                            tier = get_rank_tier_title(lv)
-                            try:
-                                await message.channel.send(
-                                    f"-# 서재에 새 권이 열렸습니다 — {message.author.mention}님, **제{lv}권 「{tier}」**에 도달했습니다. (\`/랭크\`로 확인)",
-                                    delete_after=25.0,
-                                )
-                            except discord.HTTPException:
-                                pass
                     except Exception as exc:
                         print(f"[여백] 대화 쪽수 적립 생략: {exc}")
         await self.process_commands(message)
@@ -4040,7 +4014,7 @@ async def slash_daily_card(
             "question": orientation["question"],
         }
     ]
-    level_up_note = await bot.award_tarot_pages(interaction, 10)
+    await bot.award_tarot_pages(interaction, 10)
     await bot.storage.record_arcana_draws(interaction.user.id, [str(card.get("arcana", ""))])
     structural_notes = build_card_structural_notes(card, is_reversed, theme=theme)
 
@@ -4092,7 +4066,6 @@ async def slash_daily_card(
                 theme=theme,
                 ai_reading=ai_reading,
                 ai_note=ai_note,
-                level_up_note=level_up_note,
                 gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
@@ -4194,7 +4167,7 @@ async def slash_three_cards(
                 "question": orientation["question"],
             }
         )
-    level_up_note = await bot.award_tarot_pages(interaction, 12)
+    await bot.award_tarot_pages(interaction, 12)
     await bot.storage.record_arcana_draws(
         interaction.user.id,
         [str(c.get("arcana", "")) for _, c, _ in drawn],
@@ -4250,7 +4223,6 @@ async def slash_three_cards(
                 layout=layout,
                 ai_reading=ai_reading,
                 ai_note=ai_note,
-                level_up_note=level_up_note,
                 gemini_reader=bot.gemini,
                 collapsible_placement=placement,
             ),
